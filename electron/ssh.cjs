@@ -303,7 +303,9 @@ class Connections {
     if(!session?.stream)throw new Error('Terminal session is not ready');
     if(typeof data!=='string'||data.length>128*1024)
       throw new Error('Invalid terminal input');
-    session.stream.write(data);
+    return new Promise((resolve,reject)=>{
+      session.stream.write(data,error=>error?reject(error):resolve());
+    });
   }
   resize(sessionId,cols,rows){
     const record=this.sessions.get(sessionId);

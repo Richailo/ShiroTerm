@@ -118,7 +118,10 @@ const {chromium}=require('playwright-core');
             status:'shell-ready',message:'',changed:false,time:new Date().toISOString()
           }],
           clearActivity:async()=>true,
-          readClipboard:async()=>window.__clipboardText||'',
+          readClipboard:async()=>{
+            if(window.__clipboardError)throw Error(window.__clipboardError);
+            return window.__clipboardText||'';
+          },
           copyText:async text=>{
             window.__copiedTerminal=text;
             return true;
@@ -652,6 +655,23 @@ const {chromium}=require('playwright-core');
       await terminalArea.locator('textarea.xterm-helper-textarea').focus();
       await page.keyboard.press('Control+Shift+V');
       await page.waitForFunction(()=>window.__lastTerminalWrite?.data==='echo pasted-from-shortcut');
+      // Native Ctrl+V uses event text and the same terminal input path.
+      await terminalArea.locator('textarea.xterm-helper-textarea').evaluate(node=>{
+        window.__lastTerminalWrite=null;
+        const clipboardData=new DataTransfer();
+        clipboardData.setData('text/plain','native paste');
+        node.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData}));
+      });
+      await page.waitForFunction(()=>window.__lastTerminalWrite?.data==='native paste');
+      // A clipboard failure must show a clean error and allow the next paste.
+      await page.evaluate(()=>{window.__clipboardError="Error invoking remote method 'clipboard:read': Error: Clipboard unavailable";});
+      await terminalArea.locator('textarea.xterm-helper-textarea').focus();
+      await page.keyboard.press('Control+Shift+V');
+      await page.getByRole('alert').getByText('Clipboard unavailable',{exact:true}).waitFor();
+      await page.evaluate(()=>{window.__clipboardError='';window.__clipboardText='paste recovered';});
+      await page.keyboard.press('Control+Shift+V');
+      await page.waitForFunction(()=>window.__lastTerminalWrite?.data==='paste recovered');
+      assert.equal(await page.getByRole('alert').count(),0);
       // Multiline pastes must not execute without explicit approval.
       await page.evaluate(()=>{
         window.__clipboardText=['echo first','echo second'].join(String.fromCharCode(10));

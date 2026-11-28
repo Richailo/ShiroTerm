@@ -29,6 +29,7 @@ const {createSftpFixture}=require('./helpers/sftp-fixture.cjs');
   const fixture=createSftpFixture();
   const clients=new Set();
   let authenticated=0,shellOpened=0;
+  let received=[];
   let reportShellReady;
   const shellReady=new Promise(resolve=>{reportShellReady=resolve;});
   const server=new Server({hostKeys:[privateKey]},client=>{
@@ -40,7 +41,10 @@ const {createSftpFixture}=require('./helpers/sftp-fixture.cjs');
         authenticated++;ctx.accept();
       }else ctx.reject();
     });
-    client.on('ready',()=>fixture.attach(client,()=>{shellOpened++;reportShellReady();}));
+    client.on('ready',()=>fixture.attach(client,stream=>{
+      shellOpened++;reportShellReady();
+      stream.on('data',chunk=>received.push(chunk));
+    }));
   });
   await new Promise((resolve,reject)=>{
     server.once('error',reject);
@@ -104,6 +108,37 @@ const {createSftpFixture}=require('./helpers/sftp-fixture.cjs');
     assert.equal(shellOpened,1);
     assert.deepEqual(problems,[]);
     console.log('ELECTRON_NATIVE_SSH_PASS=true');
+    // Stub only the OS clipboard source; exercise the real IPC, xterm and SSH
+    // path without changing the user's clipboard or sending data externally.
+    await app.evaluate(({clipboard})=>{
+      clipboard.readText=()=>globalThis.testClipboardText||'';
+    });
+    const terminal=page.locator('.terminal-view').last();
+    const largePaste='x'.repeat(16383)+'🦊'+('zażółć🐱'.repeat(160000));
+    assert.ok(largePaste.length>1024*1024);
+    await app.evaluate((_electron,text)=>{globalThis.testClipboardText=text;},largePaste);
+    await terminal.click({button:'right',position:{x:100,y:90}});
+    await page.getByRole('menuitem',{name:/^Paste/}).click();
+    await page.getByText('Pasted',{exact:true}).waitFor({timeout:30000});
+    async function expectReceived(text){
+      const expected=Buffer.from(text),deadline=Date.now()+15000;
+      while(Buffer.concat(received).length<expected.length&&Date.now()<deadline)
+        await new Promise(resolve=>setTimeout(resolve,20));
+      assert.deepEqual(Buffer.concat(received),expected,'Paste must arrive over SSH without truncation or Unicode loss');
+      received=[];
+    }
+    await expectReceived(largePaste);
+    await app.evaluate(()=>{globalThis.testClipboardText='echo after large paste';});
+    await terminal.locator('textarea.xterm-helper-textarea').focus();
+    await page.keyboard.press('Control+Shift+V');
+    await expectReceived('echo after large paste');
+    // Reading beyond the previous copy limit must not reject ordinary text.
+    const clipboardLength=await app.evaluate(()=>{
+      globalThis.testClipboardText='z'.repeat(8*1024*1024+1);
+      return globalThis.testClipboardText.length;
+    });
+    assert.equal(await page.evaluate(async()=>(await window.shiro.readClipboard()).length),clipboardLength);
+    console.log('ELECTRON_LARGE_CLIPBOARD_AND_SSH_PASTE_PASS=true');
     // Real Electron renderer: narrow the Commander with the right-docked Themes
     // sidebar, switch host palette and verify the computed, container-aware UI.
     await page.locator('.session-actions button').filter({hasText:'SFTP'}).click();

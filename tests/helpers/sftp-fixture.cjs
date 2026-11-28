@@ -11,7 +11,9 @@ function createSftpFixture(){
     client.on('session',accept=>{
       const session=accept();
       session.on('pty',cb=>cb?.());
-      session.on('shell',acceptShell=>{onShell();acceptShell().write('local-ssh-smoke-success\n');});
+      session.on('shell',acceptShell=>{
+        const stream=acceptShell();onShell(stream);stream.write('local-ssh-smoke-success\n');
+      });
       session.on('sftp',acceptSftp=>{
         const sftp=acceptSftp();sessions.push(sftp);
         const handles=new Map();let index=0;

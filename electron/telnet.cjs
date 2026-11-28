@@ -101,7 +101,9 @@ class TelnetConnections{
     const input=Buffer.from(wire,'utf8');
     const escaped=[];
     for(const b of input){escaped.push(b);if(b===IAC)escaped.push(IAC);}
-    record.socket.write(Buffer.from(escaped));
+    return new Promise((resolve,reject)=>{
+      record.socket.write(Buffer.from(escaped),error=>error?reject(error):resolve());
+    });
   }
   disconnect(sessionId){
     const record=this.sessions.get(sessionId);

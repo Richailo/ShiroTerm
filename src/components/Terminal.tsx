@@ -7,6 +7,7 @@ import type {SshEvent} from '../types';
 import {TERMINAL_THEME_BY_ID,type TerminalThemeId} from '../terminal-themes';
 import {semanticSpans,type SemanticKind} from '../terminal-semantics';
 import {copyTerminalBuffer} from '../terminal-text';
+import {TerminalInputQueue,terminalInputError} from '../terminal-input';
 interface Props {
   sessionId:string;
   active:boolean;
@@ -17,6 +18,8 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
   const host=useRef<HTMLDivElement>(null);
   const terminal=useRef<Xterm|null>(null);
   const fitRef=useRef<FitAddon|null>(null);
+  const inputRef=useRef<TerminalInputQueue|null>(null);
+  const pasting=useRef(false);
   const colorRef=useRef(themeId);
   colorRef.current=themeId;
   const refreshSemantic=useRef<()=>void>(()=>{});
@@ -42,12 +45,15 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
       setContext(null);
     }).catch(()=>{setContext(null);});
   };
-  const paste=async()=>{
+  const paste=async(text?:string)=>{
+    if(pasting.current)return;
     setContext(null);setPasteError('');setCopied('');
     const xterm=terminal.current;
     if(!xterm||!active)return;
+    pasting.current=true;
     try{
-      const data=await window.shiro.readClipboard();
+      const data=text??await window.shiro.readClipboard();
+      if(terminal.current!==xterm)return;
       if(!data){setPasteError('Clipboard is empty');return;}
       // Without bracketed paste, newlines can execute remote commands.
       // Ask first rather than silently executing multiple shell lines.
@@ -56,10 +62,11 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
       ))return;
       xterm.paste(data);
       xterm.focus();
+      await inputRef.current?.flush();
       setCopied('Pasted');
     }catch(e){
-      setPasteError(e instanceof Error?e.message:String(e));
-    }
+      setPasteError(terminalInputError(e));
+    }finally{pasting.current=false;}
   };
   useEffect(()=>{
     if(!active||!host.current)return;
@@ -70,9 +77,17 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
         void paste();
       }
     };
+    const nativePaste=(event:ClipboardEvent)=>{
+      event.preventDefault();event.stopPropagation();
+      void paste(event.clipboardData?.getData('text/plain'));
+    };
     const node=host.current;
     node.addEventListener('keydown',shortcut,true);
-    return ()=>node.removeEventListener('keydown',shortcut,true);
+    node.addEventListener('paste',nativePaste,true);
+    return ()=>{
+      node.removeEventListener('keydown',shortcut,true);
+      node.removeEventListener('paste',nativePaste,true);
+    };
   },[active,sessionId]);
   useEffect(()=>{
     if(!host.current)return;
@@ -142,7 +157,11 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
     refreshSemantic.current=()=>{clearRows();recolor();};
 
     let retrying=false;
-    const input=xterm.onData(data=>window.shiro.write(sessionId,data).catch(()=>{}));
+    const inputQueue=new TerminalInputQueue(data=>window.shiro.write(sessionId,data));
+    inputRef.current=inputQueue;
+    const input=xterm.onData(data=>{
+      void inputQueue.write(data).catch(error=>setPasteError(terminalInputError(error)));
+    });
     const stop=onEvent(event=>{
       if(event.sessionId!==sessionId)return;
       if(event.type==='data' && event.data)xterm.write(event.data);
@@ -180,6 +199,7 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
     measure();xterm.focus();
     return ()=>{
       observer.disconnect();cancelAnimationFrame(animation);stop();input.dispose();
+      inputQueue.close();inputRef.current=null;
       parsed.dispose();clearRows();refreshSemantic.current=()=>{};
       xterm.dispose();terminal.current=null;fitRef.current=null;
     };

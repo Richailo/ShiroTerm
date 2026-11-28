@@ -160,12 +160,7 @@ app.whenReady().then(()=>{
     if(typeof text!=='string'||text.length>8*1024*1024)throw new Error('Invalid clipboard text');
     clipboard.writeText(text);return true;
   });
-  ipcMain.handle('clipboard:read',()=>{
-    const text=clipboard.readText('clipboard');
-    if(typeof text!=='string'||text.length>1024*1024)
-      throw new Error('Clipboard text is too large to paste (1 MB limit).');
-    return text;
-  });
+  ipcMain.handle('clipboard:read',()=>clipboard.readText('clipboard'));
   ipcMain.handle('password:save',(_event,id,password)=>{
     if(!limited(id,100))throw new Error('Invalid host id');
     store.savePassword(id,password);return true;

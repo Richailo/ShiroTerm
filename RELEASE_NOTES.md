@@ -1,11 +1,11 @@
-ShiroTerm 0.2.1 fixes HTTPS trust for private synchronization servers and cleans
-up explanatory text across the desktop interface.
+ShiroTerm 0.2.2 fixes clipboard pasting in the terminal on Windows and Linux.
 
-- Uses public and operating-system certificate roots on Windows and Linux.
-- Adds a HTTPS certificate picker, fingerprint confirmation and saved trust scoped
-  to the exact server origin. Hostname and expiry checks remain enabled.
-- Removes redundant help paragraphs from Sync Server, Vaults, host settings,
-  authentication, themes, SFTP, Keychain and other main screens.
+- Removes the 1 MB clipboard read limit.
+- Sends large pastes in ordered chunks, waiting for SSH or Telnet to accept each
+  chunk. Preserves Unicode, line endings and subsequent keyboard input.
+- Uses the same paste handling for the context menu, Ctrl+Shift+V and native paste.
+- Displays readable clipboard or connection errors without internal IPC details.
+- Retains confirmation before pasting multiple lines.
 
 - Works locally without an account or a synchronization server.
 - Optional ShiroTerm Server: sign in once in your browser; the OS-protected

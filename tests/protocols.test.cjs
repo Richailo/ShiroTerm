@@ -5,6 +5,7 @@ const net=require('node:net');
 const {EventEmitter}=require('node:events');
 const {endpoint,launch,checkReachability}=require('../electron/rdp.cjs');
 const {TelnetConnections,filterTelnet,IAC,WILL,DO,DONT,SB,SE}=require('../electron/telnet.cjs');
+const {TerminalInputQueue}=require('../src/terminal-input.ts');
 
 test('RDP forms a safe Windows endpoint with default and custom ports',()=>{
   assert.equal(endpoint({Protocol:'RDP',Host:'server.example',Port:3389}),'server.example');
@@ -139,6 +140,35 @@ test('loopback Telnet session exchanges traffic and cleans up without SSH creden
     assert.equal(client.disconnect('session1'),true);
     await wait(e=>e.status==='closed');
     assert.equal(client.sessions.size,0);
+  }finally{
+    client.closeAll();
+    await new Promise(resolve=>server.close(resolve));
+  }
+});
+
+test('large Telnet pastes arrive completely with Unicode and CRLF intact',{timeout:15000},async()=>{
+  const received=[];
+  const server=net.createServer(socket=>socket.on('data',chunk=>received.push(chunk)));
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const store={config:{Sessions:[{Id:'t1',Host:'127.0.0.1',Port:server.address().port,Protocol:'TELNET'}]}};
+  const events=[];
+  const client=new TelnetConnections({isDestroyed:()=>false,webContents:{send:(_name,event)=>events.push(event)}},store);
+  const wait=async predicate=>{
+    const deadline=Date.now()+10000;
+    while(!predicate()){
+      if(Date.now()>deadline)throw Error('Telnet paste timed out');
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+  };
+  try{
+    client.connect({id:'t1',sessionId:'paste'});
+    await wait(()=>events.some(e=>e.status==='shell-ready'));
+    const data='a'.repeat(16383)+'\r\n'+('zażółć🐱\r'.repeat(140000));
+    const queue=new TerminalInputQueue(text=>client.write('paste',text));
+    await queue.write(data);
+    const expected=Buffer.from(data.replace(/\r(?!\n)/g,'\r\n'));
+    await wait(()=>received.reduce((sum,buf)=>sum+buf.length,0)>=expected.length);
+    assert.deepEqual(Buffer.concat(received),expected);
   }finally{
     client.closeAll();
     await new Promise(resolve=>server.close(resolve));
