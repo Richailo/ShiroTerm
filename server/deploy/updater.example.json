@@ -1,0 +1,8 @@
+{
+  "mode": "docker",
+  "composeDir": "/opt/shiroterm/server",
+  "inbox": "/var/lib/shiroterm-updater/inbox",
+  "statusDir": "/var/lib/shiroterm-updater/status",
+  "privateDir": "/var/lib/shiroterm-updater/private",
+  "publicKey": "/etc/shiroterm-update-public.pem"
+}

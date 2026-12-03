@@ -1,0 +1,15 @@
+[Unit]
+Description=Process a ShiroTerm Sync Server update request
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node /opt/shiroterm-updater/update-host.cjs /etc/shiroterm-updater.json
+TimeoutStartSec=35min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/shiroterm-updater /opt/shiroterm/server

@@ -1,0 +1,8 @@
+services:
+  server:
+    environment:
+      SHIROTERM_UPDATE_INBOX: /update-inbox
+      SHIROTERM_UPDATE_STATUS: /update-status/status.json
+    volumes:
+      - /var/lib/shiroterm-updater/inbox:/update-inbox
+      - /var/lib/shiroterm-updater/status:/update-status:ro

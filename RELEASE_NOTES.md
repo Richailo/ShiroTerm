@@ -1,4 +1,24 @@
-ShiroTerm 0.2.2 fixes clipboard pasting in the terminal on Windows and Linux.
+ShiroTerm 0.4.0 adds native Serial Console and external MikroTik WinBox integration.
+
+- Use discovered serial ports, model-specific presets, custom framing, BREAK,
+  opt-in recording and clipboard paste pacing.
+- Link SSH, Serial and WinBox profiles for one device and open configured WebFig pages.
+- Start the official WinBox application with supported positional arguments.
+  Complete password entry in WinBox.
+- Synchronize connection settings and preset edits with Sync Server 0.3.0.
+  Select the COM/TTY and WinBox executable locally on each device.
+- Release build targets include a per-user Windows setup, Debian package and
+  macOS disk image as well as signed portable archives.
+- The Windows release workflow requires timestamped Authenticode signatures
+  for app binaries, setup and uninstall before publishing the Windows assets.
+
+ShiroTerm 0.3.0 added SSH Keys to Keychain, encrypted synchronization and signed portable updates.
+
+- Generate or import SSH keys, assign them to hosts, and copy or export public keys.
+- Synchronize selected keys through the private profile vault. Passphrase sync is opt-in.
+- Open Check for Updates from the application menu to review a verified release.
+
+ShiroTerm 0.2.2 fixed clipboard pasting in the terminal on Windows and Linux.
 
 - Removes the 1 MB clipboard read limit.
 - Sends large pastes in ordered chunks, waiting for SSH or Telnet to accept each
@@ -13,7 +33,7 @@ ShiroTerm 0.2.2 fixes clipboard pasting in the terminal on Windows and Linux.
 - Linux passwords and remembered sessions require an unlocked system keyring.
 - Download and extract the archive for your system, then run ShiroTerm.exe
   (Windows) or ./ShiroTerm (Linux). Keep the whole extracted folder together.
-- Windows packages are unsigned. Linux RDP requires Remmina and its RDP plugin.
+- Linux RDP requires Remmina and its RDP plugin.
 - See README.md for requirements, sync configuration and current limitations.
 
 Verify downloads against SHA256SUMS.txt. This release includes portable x64

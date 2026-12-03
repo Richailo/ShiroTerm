@@ -6,6 +6,13 @@ const crypto=require('node:crypto');
 const {URL}=require('node:url');
 const {secureStorageAvailable}=require('./secure-storage.cjs');
 const {ServerCertificates,tlsMessage}=require('./sync-tls.cjs');
+const envelopeMarkers=['','', '53544b32','53544333']; // STK2 and STC3 in the 16-byte salt field.
+const profileSchema=data=>data.ConnectionPresets!==undefined?3:data.SshKeys!==undefined?2:1;
+const envelopeSchema=salt=>Math.max(1,envelopeMarkers.indexOf(salt.subarray(0,4).toString('hex')));
+function preserveSchema(data,existing){
+  for(const key of ['SshKeys','ConnectionPresets'])
+    if(existing[key]!==undefined&&data[key]===undefined)data[key]=[];
+}
 function serverOrigin(value) {
   let url;
   try { url=new URL(String(value||'')); } catch { throw Error('Enter an HTTPS ShiroTerm Server address'); }
@@ -81,6 +88,47 @@ class SyncClient {
   clearSessionFile(){
     if(!this.sessionFile)return;
     try{fs.rmSync(this.sessionFile,{force:true});}catch{}
+  }
+  get keyScope(){
+    return JSON.stringify([this.endpoint,this.user,this.vaultId]);
+  }
+  captureContext(){
+    const token=this.token,scope=this.keyScope;
+    return ()=>{
+      if(this.token!==token||this.keyScope!==scope)
+        throw Error('The active Sync Server account or vault changed.');
+    };
+  }
+  checkKeyScope(){
+    if(this.store.config?.KeySyncScope&&this.store.config.KeySyncScope!==this.keyScope)
+      throw Error('This local SSH key vault is linked to a different Sync Server account.');
+  }
+  get baselineFile(){
+    if(!this.store?.dir)return null;
+    const id=crypto.createHash('sha256').update(this.keyScope).digest('hex');
+    return path.join(this.store.dir,'sync-baseline-'+id+'.json');
+  }
+  saveBaseline(){
+    const file=this.baselineFile;
+    if(!file||!this.baseline)return;
+    const temp=file+'.'+crypto.randomUUID()+'.tmp';
+    try{
+      fs.writeFileSync(temp,JSON.stringify({blob:this.encrypt(this.baseline),
+        enabled:this.autoEnabled}),{mode:0o600,flag:'wx'});
+      fs.renameSync(temp,file);
+    }catch{this.autoError='The encrypted sync baseline could not be saved.';}
+    finally{try{fs.rmSync(temp,{force:true});}catch{}}
+  }
+  loadBaseline(){
+    const file=this.baselineFile;
+    if(!file)return;
+    try{
+      if(fs.statSync(file).size>2100000)return;
+      const cached=JSON.parse(fs.readFileSync(file,'utf8'));
+      this.baseline=this.decrypt(cached.blob);
+      this.autoEnabled=cached.enabled===true;
+      this.autoState=this.autoEnabled?'idle':'off';
+    }catch{this.baseline=null;}
   }
   configureServer(value){
     const endpoint=serverOrigin(value);
@@ -199,6 +247,7 @@ class SyncClient {
     if(uri.origin!==origin||uri.username||uri.password)
       throw Error('Sync requests must stay on the configured server');
     const secureOptions=this.certificates.options(origin);
+    const token=this.token;
     const body=payload===undefined?null:JSON.stringify(payload);
     if(body && Buffer.byteLength(body)>1900000)throw Error('Sync payload is too large');
     return new Promise((resolve,reject)=>{
@@ -206,7 +255,7 @@ class SyncClient {
         method,...secureOptions,timeout:12000,
         headers:{'Accept':'application/json',
           ...(body?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}:{}),
-          ...(this.token?{'Authorization':'Bearer '+this.token}:{})}
+          ...(token?{'Authorization':'Bearer '+token}:{})}
       },res=>{
         const parts=[];let size=0;
         res.on('data',chunk=>{size+=chunk.length;if(size>2100000){req.destroy(Error('Large sync response'));return;}parts.push(chunk);});
@@ -214,7 +263,10 @@ class SyncClient {
           let output;
           try{output=JSON.parse(Buffer.concat(parts).toString('utf8'));}
           catch{return reject(Error('Invalid server response'));}
-          if(res.statusCode>=400) return reject(Error(output.error||'Sync HTTP '+res.statusCode));
+          if(res.statusCode>=400){
+            if(res.statusCode===401&&token&&this.token===token&&resource!=='/v1/auth/logout')this.logout();
+            return reject(Object.assign(Error(output.error||'Sync HTTP '+res.statusCode),{status:res.statusCode}));
+          }
           resolve(output);
         });
       });
@@ -295,6 +347,8 @@ class SyncClient {
   }
   async unlockProfiles(value){
     this.requireLogin();
+    this.checkKeyScope();
+    const checkContext=this.captureContext();
     const passphrase=String(value||'');
     if(passphrase.length<12||passphrase.length>512)
       throw Error('Enter a separate profile encryption passphrase of at least 12 characters');
@@ -302,18 +356,19 @@ class SyncClient {
     this.passphrase=passphrase;
     try{
       const remote=await this.request('GET',this.snapshotPath);
+      checkContext();
       if(remote.blob){
         const data=this.decrypt(remote.blob);
         if(!['Sessions','Folders','Credentials','Macros'].every(k=>Array.isArray(data[k])))
           throw Error('Remote profile data is invalid');
-        // This is only a decryption check. A newly paired device must explicitly
-        // choose Download or Upload before enabling any automatic synchronization.
-        this.baseline=null;
-      }else this.baseline=null;
+      }
+      this.baseline=null;
+      if(remote.blob)this.loadBaseline();
       this.revision=remote.revision;this.remoteExists=!!remote.blob;
       return this.status();
     }catch(err){
-      this.passphrase=previous;
+      try{checkContext();this.passphrase=previous;}catch{}
+      if(err.status===401)throw Error('The device session expired or was revoked. Pair this device again.');
       throw Error('Unable to unlock synchronized profiles: incorrect recovery passphrase or damaged backup');
     }
   }
@@ -354,12 +409,15 @@ class SyncClient {
     if(this.autoBusy)throw Error('Wait for the current sync to finish');
     if(id!=='personal'&&!/^[a-f0-9]{32}$/.test(String(id)))
       throw Error('Invalid vault identifier');
+    const checkContext=this.captureContext();
     const vaults=await this.listProfileVaults();
+    checkContext();
     const next=vaults.find(v=>v.id===id);
     if(!next)throw Error('Vault not found or access denied');
     if(this.vaultId===id)return this.status();
     const path=id==='personal'?'/v1/snapshot':'/v1/profile-vaults/'+id+'/snapshot';
     const remote=await this.request('GET',path);
+    checkContext();
     this.store.activateVault(id);
     this.vaultId=id;this.vaultName=next.name;
     this.revision=remote.revision;this.remoteExists=!!remote.blob;
@@ -371,7 +429,9 @@ class SyncClient {
   }
   requireLogin() {if(!this.token)throw Error('Log in to Sync first');}
   requireEncryption(){this.requireLogin();if(!this.passphrase)
-    throw Error('Unlock encrypted profiles with your separate recovery passphrase first');}
+    throw Error('Unlock encrypted profiles with your separate recovery passphrase first');
+    this.checkKeyScope();
+  }
   async history(){
     this.requireLogin();
     const list=await this.request('GET',this.historyPath);
@@ -382,8 +442,11 @@ class SyncClient {
     if(this.autoBusy)throw Error('Wait until automatic sync finishes.');
     if(!Number.isSafeInteger(revision)||revision<1)throw Error('Invalid snapshot revision');
     this.autoEnabled=false;this.autoState='off';
+    const checkContext=this.captureContext();
     const previous=await this.request('GET',this.historyPath+'/'+revision);
+    checkContext();
     const remote=await this.request('GET',this.snapshotPath);
+    checkContext();
     if(!remote.blob)throw Error('Current server snapshot is missing');
     let data;
     try{data=this.decrypt(previous.blob);}
@@ -391,11 +454,18 @@ class SyncClient {
     if(!['Sessions','Folders','Credentials','Macros']
       .every(key=>Array.isArray(data[key])))
       throw Error('Historical snapshot has an invalid structure');
+    const current=this.decrypt(remote.blob);
+    preserveSchema(data,current);
+    const prepared=this.prepareLocal(data);
+    await this.requireConnectionProtocol(data);
+    checkContext();
     const saved=await this.request('PUT',this.snapshotPath,{
-      expected_revision:remote.revision,blob:previous.blob});
-    this.store.replaceSynced(data); // Atomic local backup is made by Store.
+      expected_revision:remote.revision,blob:profileSchema(data)>1?this.encrypt(data):previous.blob});
+    checkContext();
+    this.applyLocal(data,prepared?this.prepareLocal(data):null);
     this.baseline=data;this.revision=saved.revision;this.remoteExists=true;
     this.autoConflicts=[];this.autoError='';
+    this.saveBaseline();
     return {...this.status(),themePreferences:data.ThemePreferences||null};
   }
   async vaultStatus(){
@@ -410,15 +480,34 @@ class SyncClient {
   async vaultPassword(itemId){this.requireLogin();const response=await this.request('POST','/v1/vault/password',{itemId});return response.password;}
   async vaultCreateItem(input){this.requireLogin();return this.request('POST','/v1/vault/item/create',input);}
   async vaultUpdateItem(input){this.requireLogin();return this.request('POST','/v1/vault/item/update',input);}
+  async requireConnectionProtocol(data){
+    if(profileSchema(data)<3)return;
+    let response;
+    try{response=await this.request('GET','/v1/capabilities');}
+    catch{throw Error('Upgrade ShiroTerm Sync Server to synchronize Serial and WinBox profiles.');}
+    if(response.syncProtocol<3||!Number.isInteger(response.syncProtocol))
+      throw Error('Upgrade ShiroTerm Sync Server to synchronize Serial and WinBox profiles.');
+  }
+  envelopeContext(version){
+    const prefix=version===2?'shiroterm-key-profile-v2:':'shiroterm-connection-profile-v3:';
+    return Buffer.from(prefix+JSON.stringify([this.user,this.vaultId]));
+  }
   encrypt(data) {
     if(!this.passphrase)throw Error('Profile encryption is locked');
-    const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12);
+    const version=profileSchema(data);
+    let salt;
+    do{salt=crypto.randomBytes(16);}
+    while(version===1&&envelopeSchema(salt)>1);
+    if(version>1)Buffer.from(envelopeMarkers[version],'hex').copy(salt);
+    const iv=crypto.randomBytes(12);
     const key=crypto.scryptSync(this.passphrase,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
     const cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
-    const body=Buffer.concat([cipher.update(JSON.stringify(data),'utf8'),cipher.final()]);
-    key.fill(0);
-    return {salt:salt.toString('base64'),iv:iv.toString('base64'),
-      tag:cipher.getAuthTag().toString('base64'),data:body.toString('base64')};
+    try{
+      if(version>1)cipher.setAAD(this.envelopeContext(version));
+      const body=Buffer.concat([cipher.update(JSON.stringify(data),'utf8'),cipher.final()]);
+      return {salt:salt.toString('base64'),iv:iv.toString('base64'),
+        tag:cipher.getAuthTag().toString('base64'),data:body.toString('base64')};
+    }finally{key.fill(0);}
   }
   decrypt(blob) {
     if(!this.passphrase)throw Error('Profile encryption is locked');
@@ -426,36 +515,67 @@ class SyncClient {
     const key=crypto.scryptSync(this.passphrase,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
     try{
       const decipher=crypto.createDecipheriv('aes-256-gcm',key,iv);
+      const version=envelopeSchema(salt);
+      if(version>1)decipher.setAAD(this.envelopeContext(version));
       decipher.setAuthTag(Buffer.from(blob.tag,'base64'));
-      return JSON.parse(Buffer.concat([decipher.update(Buffer.from(blob.data,'base64')),decipher.final()]).toString('utf8'));
+      const plaintext=Buffer.concat([decipher.update(Buffer.from(blob.data,'base64')),decipher.final()]);
+      try{return JSON.parse(plaintext.toString('utf8'));}
+      catch{throw Error('The decrypted profile snapshot is not valid JSON.');}
+      finally{plaintext.fill(0);}
     }finally{key.fill(0);}
   }
   snapshot(themePreferences=null){
     const local=this.store.list();
-    return {Sessions:local.Sessions.map(({KeyFile,HasStoredPassword,...h})=>h),
+    const keys=this.store.snapshotSshKeys?.()??[];
+    const ids=new Set(keys.map(key=>key.Id));
+    const includesConnections=this.baseline?.ConnectionPresets!==undefined||local.ConnectionPresets!==undefined||
+      local.Sessions.some(host=>['SERIAL','WINBOX'].includes(host.Protocol)||host.DeviceId||host.WebFig);
+    return {Sessions:local.Sessions.map(({KeyFile,KeyId,HasStoredPassword,SerialPort,SerialIdentity,WinBoxPath,...h})=>
+      ids.has(KeyId)?{...h,KeyId}:h),
       Folders:local.Folders,Credentials:local.Credentials.map(({HasStoredPassword,...c})=>c),
-      Macros:local.Macros,ThemePreferences:themePreferences,imported:true};
+      Macros:local.Macros,ThemePreferences:themePreferences,imported:true,
+      ...(includesConnections?{ConnectionPresets:local.ConnectionPresets??[]}:{}),
+      ...(keys.length||this.baseline?.SshKeys!==undefined?{SshKeys:keys}:{})};
+  }
+  prepareLocal(data){
+    return this.store.prepareSynced?.(data,profileSchema(data)>1?this.keyScope:undefined);
+  }
+  applyLocal(data,prepared){
+    if(prepared)this.store.commitConfig(prepared);
+    else this.store.replaceSynced(data);
   }
   async upload(allowReplace=false,themePreferences=null) {
     this.requireEncryption();
     if(this.autoBusy)throw Error('Wait until automatic sync finishes.');
     this.autoEnabled=false;this.autoState='off';
+    const checkContext=this.captureContext();
     const remote=await this.request('GET',this.snapshotPath);
+    checkContext();
     if(remote.revision!==this.revision)throw Error('Conflict: remote configuration changed. Download and review it first.');
     if(remote.blob&&!allowReplace)throw Error('Remote data exists. Confirm replacement before uploading.');
     const payload=this.snapshot(themePreferences);
+    if(remote.blob){
+      preserveSchema(payload,this.decrypt(remote.blob));
+    }
+    await this.requireConnectionProtocol(payload);
+    checkContext();
+    if(profileSchema(payload)>1)this.store.bindKeySyncScope?.(this.keyScope);
     const response=await this.request('PUT',this.snapshotPath,{
       expected_revision:this.revision,blob:this.encrypt(payload)});
+    checkContext();
     this.revision=response.revision;this.remoteExists=true;
     this.baseline=payload;this.autoConflicts=[];this.autoError='';
     this.autoState=this.autoEnabled?'idle':'off';
+    this.saveBaseline();
     return this.status();
   }
   async download() {
     this.requireEncryption();
     if(this.autoBusy)throw Error('Wait until automatic sync finishes.');
     this.autoEnabled=false;this.autoState='off';
+    const checkContext=this.captureContext();
     const remote=await this.request('GET',this.snapshotPath);
+    checkContext();
     if(!remote.blob)throw Error('No remote backup for this account');
     let data;
     try{data=this.decrypt(remote.blob);}
@@ -463,10 +583,11 @@ class SyncClient {
     if(!Array.isArray(data.Sessions)||!Array.isArray(data.Folders)||
       !Array.isArray(data.Credentials)||!Array.isArray(data.Macros))
       throw Error('Invalid synced profile data');
-    this.store.replaceSynced(data);
+    this.applyLocal(data,this.prepareLocal(data));
     this.revision=remote.revision;this.remoteExists=true;
     this.baseline=data;this.autoConflicts=[];this.autoError='';
     this.autoState=this.autoEnabled?'idle':'off';
+    this.saveBaseline();
     return {...this.status(),themePreferences:data.ThemePreferences||null};
   }
   setAuto(enabled){
@@ -477,6 +598,7 @@ class SyncClient {
     this.autoEnabled=enabled===true;
     this.autoState=this.autoEnabled?'idle':'off';
     if(!this.autoEnabled){this.autoError='';this.autoConflicts=[];}
+    this.saveBaseline();
     return this.status();
   }
   async autoTick(themePreferences=null){
@@ -486,10 +608,13 @@ class SyncClient {
       this.autoEnabled=false;this.autoState='off';
       return {...this.status(),changedLocal:false};
     }
+    const scope=this.keyScope,token=this.token;
     this.autoBusy=true;this.autoState='checking';
     try{
+      this.checkKeyScope();
       const local=this.snapshot(themePreferences),before=this.baseline;
       const remote=await this.request('GET',this.snapshotPath);
+      if(this.keyScope!==scope||this.token!==token)return this.status();
       if(!remote.blob)throw Error('Server snapshot disappeared; automatic synchronization stopped.');
       let theirs;
       try{theirs=this.decrypt(remote.blob);}
@@ -506,46 +631,75 @@ class SyncClient {
         throw Error('Local profiles changed during sync. Retrying on next check.');
       const remoteNeedsWrite=!equal(merged,theirs);
       const localNeedsApply=!equal(merged,local);
+      const prepared=localNeedsApply?this.prepareLocal(merged):null;
       let revision=remote.revision;
       if(remoteNeedsWrite){
+        await this.requireConnectionProtocol(merged);
+        if(this.keyScope!==scope||this.token!==token)return this.status();
+        if(!equal(local,this.snapshot(themePreferences)))throw Error('Local profiles changed during sync. Retrying.');
+        if(profileSchema(merged)>1)this.store.bindKeySyncScope?.(scope);
         const saved=await this.request('PUT',this.snapshotPath,{
           expected_revision:remote.revision,blob:this.encrypt(merged)});
         revision=saved.revision;
       }
+      if(this.keyScope!==scope||this.token!==token)return this.status();
       let changedLocal=false;
       if(localNeedsApply && equal(local,this.snapshot(themePreferences))){
-        this.store.replaceSynced(merged);
+        this.applyLocal(merged,prepared);
         changedLocal=true;
       }else if(localNeedsApply){
-        throw Error('Local profiles changed during sync; remote was saved, retrying reconciliation.');
+        throw Error('Local profiles changed during sync. Reconciliation will retry.');
       }
       this.baseline=merged;this.revision=revision;this.remoteExists=true;
       this.autoConflicts=[];this.autoError='';this.autoState='idle';
       this.lastAutoSync=Date.now();
+      if(remoteNeedsWrite||localNeedsApply)this.saveBaseline();
       return {...this.status(),changedLocal,
         themePreferences:changedLocal?(merged.ThemePreferences||null):null};
     }catch(error){
+      if(this.keyScope!==scope||this.token!==token)return this.status();
+      if(error.status===401||error.status===403){
+        this.logout();
+        this.autoError='Device access has expired or been revoked. Pair this device again.';
+        return {...this.status(),changedLocal:false};
+      }
       this.autoError=error instanceof Error?error.message:String(error);
       this.autoState='error';
       return {...this.status(),changedLocal:false};
-    }finally{this.autoBusy=false;}
+    }finally{if(this.keyScope===scope&&this.token===token)this.autoBusy=false;}
   }
   async resolveKeepLocal(themePreferences=null){
     this.requireEncryption();
     if(this.autoState!=='conflict'||!this.autoConflicts.length)
       throw Error('There is no pending synchronization conflict to resolve.');
     if(this.autoBusy)throw Error('Synchronization already running');
+    const checkContext=this.captureContext();
     const remote=await this.request('GET',this.snapshotPath);
+    checkContext();
     if(remote.revision!==this.lastConflictRevision)
       throw Error('Server changed again. Check synchronization conflicts before overwriting.');
     if(!remote.blob)throw Error('Server snapshot missing');
-    this.decrypt(remote.blob); // Ensure the currently unlocked passphrase can read the latest data.
-    const payload=this.snapshot(themePreferences);
+    const theirs=this.decrypt(remote.blob);
+    const local=this.snapshot(themePreferences);
+    const {merged:payload}=mergeProfiles(this.baseline,local,theirs,'local');
+    preserveSchema(payload,theirs);
+    await this.requireConnectionProtocol(payload);
+    checkContext();
+    if(profileSchema(payload)>1)this.store.bindKeySyncScope?.(this.keyScope);
+    const changed=!equal(payload,local);
+    const prepared=changed?this.prepareLocal(payload):null;
     const saved=await this.request('PUT',this.snapshotPath,{
       expected_revision:remote.revision,blob:this.encrypt(payload)});
+    checkContext();
+    if(changed){
+      if(!equal(local,this.snapshot(themePreferences)))
+        throw Error('Local profiles changed during sync. Reconciliation will retry.');
+      this.applyLocal(payload,prepared);
+    }
     this.baseline=payload;this.revision=saved.revision;this.remoteExists=true;
     this.autoConflicts=[];this.autoError='';this.autoState='idle';
     this.lastAutoSync=Date.now();
+    this.saveBaseline();
     return this.status();
   }
 }

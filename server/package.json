@@ -1,6 +1,6 @@
 {
   "name": "shiroterm-server",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Self-hosted synchronization server for ShiroTerm",
   "license": "MIT",
@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node main.cjs",
     "test": "node --test --test-concurrency=1 tests/*.test.cjs",
-    "setup": "node setup.cjs"
+    "setup": "node setup.cjs",
+    "update:host": "node update-host.cjs"
   }
 }

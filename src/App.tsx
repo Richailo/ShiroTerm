@@ -3,7 +3,7 @@ import {
   Activity,ArrowLeftRight,Check,ChevronDown,ChevronRight,Cloud,CloudOff,
   FileCode2,Fingerprint,Folder,HardDrive,KeyRound,Menu,Minus,Monitor,Palette,
   PanelRightClose,Plus,RefreshCcw,Search,Server,Settings2,ShieldAlert,Copy,Pencil,MoreVertical,Heart,PlugZap,
-  Square,Star,TerminalSquare,Trash2,Wifi,X,Braces
+  Square,Star,TerminalSquare,Trash2,Wifi,X,Braces,Usb,Router,Globe,CircleDot
 } from 'lucide-react';
 const Terminal=lazy(()=>import('./components/Terminal'));
 const Sftp=lazy(()=>import('./components/Sftp'));
@@ -16,12 +16,17 @@ const ServerConnection=lazy(()=>import('./components/ServerConnection'));
 const Logs=lazy(()=>import('./components/Logs'));
 const LoginPrompt=lazy(()=>import('./components/LoginPrompt'));
 const SessionTools=lazy(()=>import('./components/SessionTools'));
+const Updates=lazy(()=>import('./components/Updates'));
+const ConnectionSettings=lazy(()=>import('./components/ConnectionSettings'));
 import PlatformIcon,{platformFor,platformName,PLATFORM_OPTIONS} from './components/PlatformIcon';
 import type {LoginValues} from './components/LoginPrompt';
 import {appPalette} from './app-palette';
 import {TERMINAL_THEME_BY_ID,readThemePreferences,saveThemePreferences,
   type TerminalThemeId,type TerminalThemePreferences} from './terminal-themes';
-import type {Folder as HostFolder,Host,Credential,Profiles,Session,SshEvent} from './types';
+import type {Folder as HostFolder,Host,Credential,Profiles,Session,SshEvent,
+  ConnectionSettings as LocalConnectionSettings} from './types';
+import {initialSerial,SerialHostFields} from './components/SerialFields';
+import {terminalInputError} from './terminal-input';
 import {moveSession,sessionIdsToClose,nextTabId,type CloseScope} from './tab-operations';
 
 const emptyHost=():Host=>({
@@ -40,9 +45,13 @@ const statusLabel:Record<string,string>={
   'reconnect-attempt':'Reconnecting…',
   'reconnect-exhausted':'Reconnect attempts exhausted',
   'reconnect-stopped':'Automatic reconnect stopped',
+  'serial-wait':'Waiting for USB adapter',
   error:'Connection error',
   closed:'Disconnected'
 };
+const protocolName=(protocol:Host['Protocol'])=>protocol==='SERIAL'?'Serial':protocol==='WINBOX'?'WinBox':protocol;
+const hostAddress=(host:Host)=>host.Protocol==='SERIAL'?host.SerialPort||'Select a local port':
+  host.Host.includes(':')&&!host.Host.startsWith('[')?'['+host.Host+']:'+host.Port:host.Host+':'+host.Port;
 const navigation=[
   {id:'hosts',label:'Hosts',icon:Server},
   {id:'keychain',label:'Keychain',icon:KeyRound},
@@ -68,8 +77,8 @@ function Field({label,children}:{
 }){
   return <label className="field"><span>{label}</span>{children}</label>;
 }
-function HostInspector({host,folders,credentials,hosts,onClose,onSaved,onConnect,onDeleted}:{
-  host:Host;folders:HostFolder[];credentials:Credential[];hosts:Host[];
+function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onConnect,onDeleted}:{
+  host:Host;folders:HostFolder[];credentials:Credential[];keys:import('./types').SshKey[];hosts:Host[];
   onClose:()=>void;onSaved:(host:Host)=>void;
   onConnect:(host:Host,password?:string,keyPassphrase?:string,jumpPassphrase?:string)=>void;
   onDeleted:(id:string)=>void;
@@ -81,11 +90,20 @@ function HostInspector({host,folders,credentials,hosts,onClose,onSaved,onConnect
   const [remember,setRemember]=useState(false);
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
-  const [newRecord]=useState(!host.Host);
+  const [newRecord]=useState(!hosts.some(row=>row.Id===host.Id));
+  const [defaults,setDefaults]=useState<LocalConnectionSettings|null>(null);
+  useEffect(()=>{
+    void window.shiro.connectionSettings?.().then(setDefaults).catch(()=>{});
+  },[]);
   const set=(key:keyof Host,value:Host[keyof Host])=>
     setDraft(old=>({...old,[key]:value}));
   const save=async(connect=false)=>{
-    if(!draft.Host.trim()){setError('Enter an IP address or hostname.');return;}
+    if((draft.Protocol!=='SERIAL'||draft.WebFig)&&!draft.Host.trim()){
+      setError('Enter an IP address or hostname.');return;
+    }
+    if(connect&&draft.Protocol==='SERIAL'&&!draft.SerialPort?.trim()){
+      setError('Choose a local serial port first.');return;
+    }
     if(connect && ['SSH','SFTP'].includes(draft.Protocol) &&
       !draft.User.trim() &&
       !credentials.find(c=>c.Id===draft.CredentialId)?.User.trim()){
@@ -127,19 +145,28 @@ function HostInspector({host,folders,credentials,hosts,onClose,onSaved,onConnect
         </Field>
       </Section>
       <Section title="Address">
-        <Field label="Hostname or IP">
-          <input value={draft.Host} onChange={e=>set('Host',e.target.value)} autoComplete="off" placeholder="192.168.1.1"/>
-        </Field>
         <div className="field-pair">
           <Field label="Protocol"><select value={draft.Protocol}
             onChange={e=>{const p=e.target.value as Host['Protocol'];setDraft(old=>({
-              ...old,Protocol:p,Port:p==='RDP'?3389:p==='TELNET'?23:22
+              ...old,Protocol:p,Port:p==='RDP'?3389:p==='TELNET'?23:p==='WINBOX'?(defaults?.WinBoxPort||8291):22,
+              ...(p==='SERIAL'?{Serial:old.Serial||defaults?.Serial||initialSerial}:{})
             }));}}>
             <option>SSH</option><option>SFTP</option><option>RDP</option><option>TELNET</option>
+            <option value="SERIAL">Serial</option><option value="WINBOX">WinBox</option>
           </select></Field>
-          <Field label="Port"><input type="number" min={1} max={65535} value={draft.Port}
-            onChange={e=>set('Port',Number(e.target.value))}/></Field>
+          {draft.Protocol!=='SERIAL'&&<Field label="Port"><input type="number" min={1} max={65535} value={draft.Port}
+            onChange={e=>set('Port',Number(e.target.value))}/></Field>}
         </div>
+        {(draft.Protocol!=='SERIAL'||draft.WebFig)&&<Field label="Hostname or IP">
+          <input value={draft.Host} onChange={e=>set('Host',e.target.value)} autoComplete="off" placeholder="192.168.1.1"/>
+        </Field>}
+        <Field label="Link to device"><select value={draft.DeviceId||''} onChange={e=>set('DeviceId',e.target.value)}>
+          <option value="">Standalone device</option>
+          {[...new Map(hosts.filter(row=>row.Id!==draft.Id).map(row=>[row.DeviceId||row.Id,row])).entries()]
+            .filter(([id])=>id!==draft.Id).map(([id,row])=><option key={id} value={id}>{row.Name||row.Host}</option>)}
+          {draft.DeviceId&&!hosts.some(row=>row.Id!==draft.Id&&(row.DeviceId||row.Id)===draft.DeviceId)&&
+            <option value={draft.DeviceId}>Previously linked device</option>}
+        </select></Field>
       </Section>
       <Section title="General">
         <Field label="Platform identity">
@@ -151,12 +178,36 @@ function HostInspector({host,folders,credentials,hosts,onClose,onSaved,onConnect
         </Field>
         {draft.DetectedPlatform&&<p className="info-note">Detected: {platformName(draft.DetectedPlatform)}
           {draft.DetectedVersion?' · '+draft.DetectedVersion:''}</p>}
-        <Field label="Label"><input value={draft.Name} onChange={e=>set('Name',e.target.value)} placeholder="Server name"/></Field>
+        <Field label="Display name"><input value={draft.Name} onChange={e=>set('Name',e.target.value)} placeholder="Device name"/></Field>
         <Field label="Tags"><input value={draft.Tags} onChange={e=>set('Tags',e.target.value)} placeholder="production, web"/></Field>
         <label className="check-row"><input type="checkbox" checked={draft.Favorite}
           onChange={e=>set('Favorite',e.target.checked)}/> Add to favorites</label>
       </Section>
-      {draft.Protocol==='RDP'?<Section title="Remote Desktop">
+      {draft.Protocol==='SERIAL'?<Section title="Serial Console">
+        <SerialHostFields options={draft.Serial||defaults?.Serial||initialSerial} port={draft.SerialPort||''}
+          onChange={value=>set('Serial',value)} onPort={value=>set('SerialPort',value)}/>
+      </Section>:draft.Protocol==='WINBOX'?<Section title="MikroTik WinBox">
+        <Field label="Username"><input autoComplete="username" value={draft.User} onChange={e=>set('User',e.target.value)}
+          placeholder={credentials.find(c=>c.Id===draft.CredentialId)?.User||'admin'}/></Field>
+        <Field label="Keychain entry"><select value={draft.CredentialId} onChange={e=>set('CredentialId',e.target.value)}>
+          <option value="">Use the username above</option>
+          {credentials.map(c=><option key={c.Id} value={c.Id}>{c.Name} ({c.User})</option>)}
+        </select></Field>
+        <Field label="Workspace"><input value={draft.WinBoxWorkspace||''} maxLength={128}
+          placeholder={defaults?.WinBoxWorkspace||'Use WinBox default'} onChange={e=>set('WinBoxWorkspace',e.target.value)}/></Field>
+        <Field label="WinBox executable">
+          <div className="key-picker">
+            <input readOnly value={draft.WinBoxPath||''} placeholder="Use application settings"/>
+            <button type="button" className="icon-button" aria-label="Choose WinBox for this host" onClick={async()=>{
+              try{const file=await window.shiro.chooseWinBox();if(file)set('WinBoxPath',file);}
+              catch(problem){setError(terminalInputError(problem));}
+            }}><Folder size={17}/></button>
+            {draft.WinBoxPath&&<button type="button" className="icon-button" aria-label="Use default WinBox executable"
+              onClick={()=>set('WinBoxPath','')}><X size={15}/></button>}
+          </div>
+        </Field>
+        <p className="info-note">Enter the password in the WinBox login window.</p>
+      </Section>:draft.Protocol==='RDP'?<Section title="Remote Desktop">
         <p className="info-note">Windows Remote Desktop / Remmina</p>
       </Section>:draft.Protocol==='TELNET'?<Section title="Telnet · unencrypted">
         <p className="info-note">Telnet traffic, including passwords, is not encrypted.</p>
@@ -173,18 +224,29 @@ function HostInspector({host,folders,credentials,hosts,onClose,onSaved,onConnect
           onChange={e=>setPassword(e.target.value)} placeholder="Leave blank to use saved password"/></Field>
         <label className="check-row"><input type="checkbox" checked={remember}
           onChange={e=>setRemember(e.target.checked)}/> Save encrypted password on this computer</label>
-        <Field label="SSH private key">
+        <Field label="SSH key from Keychain">
+          <select value={draft.KeyId||''} onChange={e=>set('KeyId',e.target.value)}>
+            <option value="">Use local file or password</option>
+            {draft.KeyId&&!keys.some(key=>key.Id===draft.KeyId)&&
+              <option value={draft.KeyId}>Key unavailable in this vault</option>}
+            {keys.map(key=><option key={key.Id} value={key.Id}>{key.Name}</option>)}
+          </select>
+        </Field>
+        {!draft.KeyId&&<Field label="SSH private key">
           <div className="key-picker"><input readOnly value={draft.KeyFile}
             placeholder="No SSH key selected" title={draft.KeyFile}/>
-            <button className="icon-button" title="Choose key" onClick={async()=>set('KeyFile',await window.shiro.selectKey())}><Folder size={17}/></button>
+            <button className="icon-button" title="Choose key" onClick={async()=>{
+              const file=await window.shiro.selectKey();if(file)set('KeyFile',file);
+            }}><Folder size={17}/></button>
+            {draft.KeyFile&&<button className="icon-button" title="Remove local key file" onClick={()=>set('KeyFile','')}><X size={15}/></button>}
           </div>
-        </Field>
-        {draft.KeyFile&&<Field label="Private key passphrase (session only)">
+        </Field>}
+        {(draft.KeyId||draft.KeyFile)&&<Field label="Private key passphrase (session only)">
           <input type="password" autoComplete="off" value={keyPassphrase}
             onChange={e=>setKeyPassphrase(e.target.value)}
             placeholder="Leave blank for an unencrypted key"/>
         </Field>}
-        {draft.KeyFile.startsWith('vault:')&&<p className="info-note">Legacy encrypted keys must be reimported.</p>}
+        {!draft.KeyId&&draft.KeyFile.startsWith('vault:')&&<p className="info-note">Legacy encrypted keys must be reimported.</p>}
       </Section>}
       <Section title="Advanced" defaultOpen={false}>
         {['SSH','SFTP'].includes(draft.Protocol)&&<>
@@ -200,18 +262,24 @@ function HostInspector({host,folders,credentials,hosts,onClose,onSaved,onConnect
               && <option value={draft.JumpHost} disabled>Unavailable gateway — choose another</option>}
           </select>
         </Field>
-        {draft.JumpHost&&hosts.some(h=>h.Id===draft.JumpHost&&!!h.KeyFile)&&
+        {draft.JumpHost&&hosts.some(h=>h.Id===draft.JumpHost&&!!(h.KeyFile||h.KeyId))&&
           <Field label="Gateway private key passphrase (session only)">
             <input type="password" autoComplete="off" value={jumpPassphrase}
               onChange={e=>setJumpPassphrase(e.target.value)}
               placeholder="Leave blank if the gateway key is unencrypted"/>
           </Field>}
         </>}
+        <Field label="WebFig"><select value={draft.WebFig||''} onChange={e=>{
+          const WebFig=e.target.value as Host['WebFig'];
+          setDraft(old=>({...old,WebFig,WebFigPort:WebFig==='http'?80:443}));
+        }}><option value="">Disabled</option><option value="https">HTTPS</option><option value="http">HTTP</option></select></Field>
+        {draft.WebFig&&<Field label="WebFig port"><input type="number" min={1} max={65535} value={draft.WebFigPort||443}
+          onChange={event=>set('WebFigPort',Number(event.target.value))}/></Field>}
         <Field label="Notes"><textarea value={draft.Notes} onChange={e=>set('Notes',e.target.value)} rows={4}/></Field>
-        {['SSH','SFTP'].includes(draft.Protocol)&&<label className="check-row">
+        {['SSH','SFTP','SERIAL'].includes(draft.Protocol)&&<label className="check-row">
           <input type="checkbox" checked={draft.AutoReconnect}
           onChange={e=>set('AutoReconnect',e.target.checked)}/>
-          Auto reconnect on unexpected disconnect</label>}
+          {draft.Protocol==='SERIAL'?'Reconnect when the same USB adapter is detected':'Auto reconnect on unexpected disconnect'}</label>}
       </Section>
       {!newRecord&&<button className="delete-host" onClick={remove}><Trash2 size={15}/> Delete host</button>}
     </div>
@@ -221,12 +289,15 @@ function HostInspector({host,folders,credentials,hosts,onClose,onSaved,onConnect
         <button className="secondary-button" disabled={saving} onClick={()=>save(false)}>Save</button>
         <button className="primary-button" disabled={saving}
           onClick={()=>save(true)}><TerminalSquare size={16}/>
-          {draft.Protocol==='RDP'?'Save & Open RDP':'Save & Connect'}</button>
+          {draft.Protocol==='RDP'?'Save & Open RDP':draft.Protocol==='WINBOX'?'Save & Open WinBox':'Save & Connect'}</button>
       </div>
     </footer>
   </div>;
 }
 export default function App(){
+  const [updatesOpen,setUpdatesOpen]=useState(false);
+  const [connectionsOpen,setConnectionsOpen]=useState(false);
+  useEffect(()=>{void window.shiro.acknowledgeUpdate?.().catch(()=>{});},[]);
   const [profiles,setProfiles]=useState<Profiles>({Sessions:[],Folders:[],Credentials:[],Macros:[],imported:false});
   const [section,setSection]=useState('hosts');
   const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
@@ -245,6 +316,7 @@ export default function App(){
   const tabPointerRef=useRef<{id:string;x:number;y:number;dragging:boolean;target:string|null}|null>(null);
   const suppressTabClickRef=useRef<string|null>(null);
   const [notice,setNotice]=useState('');
+  const [winBoxHelp,setWinBoxHelp]=useState(false);
   const [verify,setVerify]=useState<SshEvent|null>(null);
   const [themePrefs,setThemePrefs]=useState<TerminalThemePreferences>(readThemePreferences);
   const [toolsPanel,setToolsPanel]=useState<'appearance'|'snippets'|null>(null);
@@ -439,7 +511,7 @@ export default function App(){
   };
   const needsPassword=(host:Host)=>{
     const shared=profiles.Credentials.find(c=>c.Id===host.CredentialId);
-    return !host.KeyFile&&!host.HasStoredPassword&&!shared?.HasStoredPassword;
+    return !host.KeyId&&!host.KeyFile&&!host.HasStoredPassword&&!shared?.HasStoredPassword;
   };
   const openAuthentication=(host:Host,replaceId?:string,reason?:string)=>{
     setAuthentication({host,replaceId,reason});
@@ -447,6 +519,17 @@ export default function App(){
   };
   const connect=async(host:Host,password='',keyPassphrase='',jumpPassphrase='',
     replaceId?:string)=>{
+    setWinBoxHelp(false);
+    if(host.Protocol==='WINBOX'){
+      setHostMenu(null);setInspectorOpen(false);setNotice('');
+      try{
+        const opened=await window.shiro.openWinBox(host.Id);
+        if(!opened.launched){setWinBoxHelp(true);setNotice('MikroTik WinBox was not found. Set its path under Connections.');return;}
+        setNotice(opened.prefilled?'WinBox opened for '+opened.target+'. Complete sign-in in WinBox.':
+          'WinBox opened. Enter '+opened.target+(opened.username?' and username '+opened.username:'')+' in its login window.');
+      }catch(problem){setWinBoxHelp(true);setNotice(terminalInputError(problem));}
+      return;
+    }
     if(host.Protocol==='RDP'){
       setHostMenu(null);setInspectorOpen(false);setNotice('');
       try{
@@ -456,27 +539,39 @@ export default function App(){
       }catch(e){setNotice(e instanceof Error?e.message:String(e));}
       return;
     }
-    if(host.Protocol==='TELNET'){
+    if(host.Protocol==='TELNET'||host.Protocol==='SERIAL'){
       setHostMenu(null);
-      if(!window.confirm('Telnet is unencrypted: commands and passwords can be read on the network. Connect anyway?'))return;
+      if(host.Protocol==='TELNET'&&!window.confirm(
+        'Telnet is unencrypted: commands and passwords can be read on the network. Connect anyway?'))return;
+      if(host.Protocol==='SERIAL'&&!host.SerialPort){
+        selectHost(host);setNotice('Choose a local serial port first.');return;
+      }
       const id=crypto.randomUUID();
       const next:Session={id,hostId:host.Id,name:host.Name||host.Host,
-        protocol:'TELNET',status:'connecting'};
+        protocol:host.Protocol,status:'connecting'};
       if(replaceId){
         window.shiro.forgetTerminal(replaceId);
         setSessions(old=>old.map(s=>s.id===replaceId?next:s));
       }else setSessions(old=>[...old,next]);
       setActiveTab(id);setInspectorOpen(false);setNotice('');
-      try{await window.shiro.connectTelnet({id:host.Id,sessionId:id});}
+      try{
+        if(host.Protocol==='SERIAL')await window.shiro.connectSerial({id:host.Id,sessionId:id});
+        else await window.shiro.connectTelnet({id:host.Id,sessionId:id});
+      }
       catch(e){
-        const message=e instanceof Error?e.message:String(e);
+        const message=terminalInputError(e);
         setSessions(old=>old.map(s=>s.id===id?{...s,status:'error',error:message}:s));
         setNotice(message);
       }
       return;
     }
-    if(!password&&!keyPassphrase&&!jumpPassphrase&&
-      (needsPassword(host)||!(host.User||profiles.Credentials.find(c=>c.Id===host.CredentialId)?.User))){
+    const needsKeyPassphrase=(id?:string)=>profiles.SshKeys?.some(key=>
+      key.Id===id&&key.Protected&&!key.SyncPassphrase);
+    const gateway=profiles.Sessions.find(item=>item.Id===host.JumpHost);
+    if((!password&&!keyPassphrase&&!jumpPassphrase&&
+      (needsPassword(host)||!(host.User||profiles.Credentials.find(c=>c.Id===host.CredentialId)?.User)))||
+      (!keyPassphrase&&needsKeyPassphrase(host.KeyId))||
+      (!jumpPassphrase&&needsKeyPassphrase(gateway?.KeyId))){
       openAuthentication(host,replaceId);
       return;
     }
@@ -501,9 +596,9 @@ export default function App(){
     const entry=authentication;
     if(!entry)return;
     let host=entry.host;
-    if(values.username!==host.User||values.keyFile!==host.KeyFile){
+    if(values.username!==host.User||values.keyFile!==host.KeyFile||values.keyId!==(host.KeyId||'')){
       host={...await window.shiro.saveHost({
-        ...host,User:values.username,KeyFile:values.keyFile
+        ...host,User:values.username,KeyFile:values.keyFile,KeyId:values.keyId
       }),HasStoredPassword:host.HasStoredPassword};
     }
     if(values.remember&&values.password){
@@ -701,7 +796,7 @@ export default function App(){
               e.currentTarget.releasePointerCapture(e.pointerId);
             setDraggingTab(null);setDropTarget(null);
           }}>
-          {s.protocol==='SFTP'?<HardDrive size={14}/>:s.protocol==='TELNET'?
+          {s.protocol==='SFTP'?<HardDrive size={14}/>:s.protocol==='SERIAL'?<Usb size={16}/>:s.protocol==='TELNET'?
             <TerminalSquare size={15}/>:<PlatformIcon size={16}
             platform={platformFor(profiles.Sessions.find(h=>h.Id===s.hostId)||
               {DetectedPlatform:'unknown'} as Host)}/>}<span className="tab-label">{s.name}</span>
@@ -749,8 +844,19 @@ export default function App(){
             onClick={()=>{setSection(item.id);setActiveTab('hosts');setInspectorOpen(false);}}>
             <Icon size={17}/><span>{item.label}</span></button>;
         })}
-        <div className="sidebar-bottom"><span className="status-dot"/><span>Local workspace</span>
-          <Settings2 size={15}/></div>
+        <details className="application-menu">
+          <summary className="sidebar-bottom" aria-label="Application menu">
+            <span className="status-dot"/><span>Local workspace</span><Settings2 size={15}/>
+          </summary>
+          <div className="host-context-menu">
+            <button onClick={event=>{
+              event.currentTarget.closest('details')?.removeAttribute('open');setConnectionsOpen(true);
+            }}><Settings2 size={15}/> Connection settings</button>
+            <button onClick={event=>{
+              event.currentTarget.closest('details')?.removeAttribute('open');setUpdatesOpen(true);
+            }}><RefreshCcw size={15}/> Check for Updates</button>
+          </div>
+        </details>
       </nav>
       <div className="workspace">
         <><div className={'host-page '+(inspectorOpen&&section==='hosts'?'with-inspector':'')}
@@ -790,10 +896,11 @@ export default function App(){
                 }}
                 onContextMenu={e=>{e.preventDefault();showHostMenu(host,e.clientX,e.clientY);}}
                 onDoubleClick={()=>{setHostMenu(null);void connect(host);}}>
-                <div className="host-symbol"><PlatformIcon platform={platformFor(host)} size={25}/></div>
+                <div className="host-symbol">{host.Protocol==='SERIAL'?<Usb size={25}/>:
+                  host.Protocol==='WINBOX'?<Router size={25}/>:<PlatformIcon platform={platformFor(host)} size={25}/>}</div>
                 <div className="host-meta"><strong>{host.Name||host.Host}</strong>
-                  <span>{platformFor(host)==='unknown'?host.Protocol.toLowerCase():
-                    platformName(platformFor(host))} · {host.User||host.Host}</span></div>
+                  <span>{['SERIAL','WINBOX'].includes(host.Protocol)||platformFor(host)==='unknown'?protocolName(host.Protocol):
+                    platformName(platformFor(host))} · {host.Protocol==='SERIAL'?hostAddress(host):host.User||host.Host}</span></div>
                 {host.Favorite&&<Star size={15} fill="currentColor" className="favorite-icon"/>}
                 <button className="card-edit" title="Edit host" aria-label={'Edit '+host.Name}
                   onDoubleClick={e=>e.stopPropagation()}
@@ -809,7 +916,8 @@ export default function App(){
           </Suspense>:section==='vaults'?<Suspense fallback={<div className="hint-row">Loading Vaults…</div>}>
             <Sync onDownload={async prefs=>{await refreshProfiles();if(prefs){saveThemePreferences(prefs);setThemePrefs(prefs);}}}/>
           </Suspense>:section==='keychain'?<Suspense fallback={<div className="hint-row">Loading keychain…</div>}>
-            <Keychain items={profiles.Credentials||[]} onChange={refreshProfiles}/>
+            <Keychain items={profiles.Credentials||[]} keys={profiles.SshKeys||[]}
+              hosts={profiles.Sessions} sessions={sessions} onChange={refreshProfiles}/>
           </Suspense>:section==='forwarding'?<Suspense fallback={<div className="hint-row">Loading forwarding…</div>}>
             <Forwarding sessions={sessions}/>
           </Suspense>:section==='snippets'?<Suspense fallback={<div className="hint-row">Loading snippets…</div>}>
@@ -828,7 +936,7 @@ export default function App(){
             inert={!(inspectorOpen&&section==='hosts')}>
             {selectedHost&&section==='hosts'&&<HostInspector
               key={selectedHost.Id} host={selectedHost} folders={profiles.Folders}
-              credentials={profiles.Credentials||[]} hosts={profiles.Sessions}
+              credentials={profiles.Credentials||[]} keys={profiles.SshKeys||[]} hosts={profiles.Sessions}
               onClose={()=>setInspectorOpen(false)} onSaved={onSaved}
               onConnect={connect} onDeleted={onDeleted}/>}
           </aside>
@@ -860,13 +968,25 @@ export default function App(){
                   <X size={16}/> Cancel retry</button>}
               {session?.protocol==='SSH'&&
                 <button className="secondary-button" onClick={openSftp}><HardDrive size={16}/> SFTP</button>}
+              {session?.protocol==='SERIAL'&&<>
+                {session.status==='serial-wait'&&<button className="secondary-button" onClick={()=>void window.shiro.disconnect(session.id)}>
+                  Cancel reconnect</button>}
+                {session.status==='shell-ready'&&
+                  <button className="secondary-button" title="Ctrl+Pause" onClick={()=>void window.shiro.serialBreak(session.id)
+                    .catch(problem=>setNotice(terminalInputError(problem)))}>Send BREAK</button>}
+                {(session.status==='shell-ready'||session.recording)&&<button className="secondary-button"
+                  aria-pressed={!!session.recording} onClick={()=>void window.shiro.serialRecord(session.id,!session.recording)
+                    .then(recording=>setSessions(old=>old.map(row=>row.id===session.id?{...row,recording}:row)))
+                    .catch(problem=>setNotice(terminalInputError(problem)))}>
+                  <CircleDot size={15}/> {session.recording?'Stop recording':'Record'}</button>}
+              </>}
               <button className="icon-button" onClick={()=>setActiveTab('hosts')} aria-label="Back to hosts"><Server size={16}/></button>
             </div>
           </div>
           <div className={'terminal-stack '+(activeTab.startsWith('sftp:')?'is-hidden':'')}
             style={{background:terminalTheme.theme.background}}>
-            {sessions.filter(s=>s.protocol==='SSH'||s.protocol==='TELNET').map(s=><Suspense key={s.id} fallback={<div className="hint-row">Loading terminal…</div>}>
-              <Terminal sessionId={s.id} active={activeTab===s.id}
+            {sessions.filter(s=>['SSH','TELNET','SERIAL'].includes(s.protocol)).map(s=><Suspense key={s.id} fallback={<div className="hint-row">Loading terminal…</div>}>
+              <Terminal sessionId={s.id} active={activeTab===s.id} serial={s.protocol==='SERIAL'}
                 themeId={themePrefs.byHost[s.hostId]||themePrefs.defaultId}
                 onEvent={subscribe}/>
             </Suspense>)}
@@ -910,33 +1030,51 @@ export default function App(){
     })()}
     {hostMenu&&profiles.Sessions.some(h=>h.Id===hostMenu.hostId)&&(()=>{
       const host=profiles.Sessions.find(h=>h.Id===hostMenu.hostId)!;
+      const device=host.DeviceId||host.Id;
+      const related=[host,...profiles.Sessions.filter(row=>row.Id!==host.Id&&(row.DeviceId||row.Id)===device)];
+      const winBox=related.find(row=>row.Protocol==='WINBOX');
+      const ssh=related.find(row=>row.Protocol==='SSH');
+      const serial=related.find(row=>row.Protocol==='SERIAL'&&row.SerialPort);
+      const webFig=related.find(row=>row.WebFig&&row.Host);
       return <div className="host-context-menu" role="menu" aria-label={'Host actions for '+host.Name}
         style={{left:hostMenu.x,top:hostMenu.y}} onMouseDown={e=>e.preventDefault()}>
-        <div className="host-context-title">{host.Name||host.Host}<span>{host.Host}:{host.Port}</span></div>
-        <button role="menuitem" onClick={()=>{setHostMenu(null);void connect(host);}}>
-          <PlugZap size={16}/> Connect <span className="host-menu-shortcut">Enter</span></button>
+        <div className="host-context-title">{host.Name||host.Host}<span>{hostAddress(host)}</span></div>
+        {!['SSH','SERIAL','WINBOX'].includes(host.Protocol)&&<button role="menuitem" onClick={()=>void connect(host)}>
+          <PlugZap size={16}/> Connect <span className="host-menu-shortcut">Enter</span></button>}
+        {ssh&&<button role="menuitem" onClick={()=>void connect(ssh)}><PlugZap size={16}/> Connect via SSH</button>}
+        {serial&&<button role="menuitem" onClick={()=>void connect(serial)}><Usb size={16}/> Connect via Serial</button>}
+        {winBox&&<button role="menuitem" onClick={()=>void connect(winBox)}><Router size={16}/> Open in WinBox</button>}
+        {webFig&&<button role="menuitem" onClick={()=>{
+          setHostMenu(null);void window.shiro.openWebFig(webFig.Id).catch(problem=>setNotice(terminalInputError(problem)));
+        }}><Globe size={16}/> Open WebFig</button>}
         <button role="menuitem" onClick={()=>editHostFromMenu(host)}>
           <Pencil size={16}/> Edit host <span className="host-menu-shortcut">F2</span></button>
         <button role="menuitem" onClick={()=>void toggleFavorite(host)}>
           <Star size={16}/> {host.Favorite?'Remove favorite':'Add to favorites'}</button>
-        <button role="menuitem" onClick={()=>{
+        {host.Host&&<button role="menuitem" onClick={()=>{
           setHostMenu(null);void window.shiro.copyText(host.Host)
             .catch(e=>setNotice(String(e)));
-        }}><Copy size={16}/> Copy address</button>
+        }}><Copy size={16}/> Copy address</button>}
         <div className="host-menu-separator"/>
         <button role="menuitem" className="host-menu-delete"
           onClick={()=>void deleteFromMenu(host)}><Trash2 size={16}/> Delete host</button>
       </div>;
     })()}
     {notice&&<div className="toast" role="status"><ShieldAlert size={17}/><span>{notice}</span>
-      <button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={15}/></button></div>}
+      {winBoxHelp&&<button className="secondary-button" onClick={()=>void window.shiro.openWinBoxDownloads()
+        .catch(problem=>setNotice(terminalInputError(problem)))}>Official download</button>}
+      <button onClick={()=>{setNotice('');setWinBoxHelp(false);}} aria-label="Dismiss"><X size={15}/></button></div>}
+    {updatesOpen&&<Suspense fallback={null}><Updates onClose={()=>setUpdatesOpen(false)}/></Suspense>}
+    {connectionsOpen&&<Suspense fallback={null}><ConnectionSettings onClose={()=>setConnectionsOpen(false)}
+      onChange={refreshProfiles}/></Suspense>}
     {authentication&&<Suspense fallback={null}>
       <LoginPrompt key={authentication.host.Id+':'+(authentication.replaceId||'new')}
         host={authentication.host} reason={authentication.reason}
         hasSavedPassword={!!authentication.host.HasStoredPassword||
           !!profiles.Credentials.find(c=>c.Id===authentication.host.CredentialId)?.HasStoredPassword}
         username={authentication.host.User||profiles.Credentials.find(c=>c.Id===authentication.host.CredentialId)?.User||''}
-        gatewayKey={!!profiles.Sessions.find(h=>h.Id===authentication.host.JumpHost)?.KeyFile}
+        keys={profiles.SshKeys||[]}
+        gateway={profiles.Sessions.find(h=>h.Id===authentication.host.JumpHost)}
         onCancel={()=>setAuthentication(null)}
         onSubmit={connectWithCredentials}/>
     </Suspense>}

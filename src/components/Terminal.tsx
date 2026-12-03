@@ -12,9 +12,10 @@ interface Props {
   sessionId:string;
   active:boolean;
   themeId:TerminalThemeId;
+  serial?:boolean;
   onEvent:(handler:(e:SshEvent)=>void)=>()=>void;
 }
-export default function Terminal({sessionId,active,themeId,onEvent}:Props){
+export default function Terminal({sessionId,active,themeId,onEvent,serial=false}:Props){
   const host=useRef<HTMLDivElement>(null);
   const terminal=useRef<Xterm|null>(null);
   const fitRef=useRef<FitAddon|null>(null);
@@ -60,7 +61,8 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
       if(/[\r\n]/.test(data)&&!window.confirm(
         'Paste multiple lines into the terminal? Newlines may execute remote commands.'
       ))return;
-      xterm.paste(data);
+      if(serial)await inputRef.current?.write(data,true);
+      else xterm.paste(data);
       xterm.focus();
       await inputRef.current?.flush();
       setCopied('Pasted');
@@ -71,6 +73,10 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
   useEffect(()=>{
     if(!active||!host.current)return;
     const shortcut=(event:KeyboardEvent)=>{
+      if(serial&&event.ctrlKey&&event.key==='Pause'){
+        event.preventDefault();event.stopPropagation();
+        void window.shiro.serialBreak(sessionId).catch(error=>setPasteError(terminalInputError(error)));
+      }
       if((event.ctrlKey||event.metaKey)&&event.shiftKey&&
         event.key.toLowerCase()==='v'){
         event.preventDefault();event.stopPropagation();
@@ -88,7 +94,7 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
       node.removeEventListener('keydown',shortcut,true);
       node.removeEventListener('paste',nativePaste,true);
     };
-  },[active,sessionId]);
+  },[active,sessionId,serial]);
   useEffect(()=>{
     if(!host.current)return;
     const xterm=new Xterm({
@@ -157,7 +163,7 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
     refreshSemantic.current=()=>{clearRows();recolor();};
 
     let retrying=false;
-    const inputQueue=new TerminalInputQueue(data=>window.shiro.write(sessionId,data));
+    const inputQueue=new TerminalInputQueue((data,paste)=>window.shiro.write(sessionId,data,paste));
     inputRef.current=inputQueue;
     const input=xterm.onData(data=>{
       void inputQueue.write(data).catch(error=>setPasteError(terminalInputError(error)));
@@ -168,6 +174,10 @@ export default function Terminal({sessionId,active,themeId,onEvent}:Props){
       if(event.type==='error')xterm.writeln('\r\n\x1b[31m'+event.message+'\x1b[0m');
       if(event.type==='status' && event.status==='closed')
         xterm.writeln('\r\n\x1b[90m[Disconnected]\x1b[0m');
+      if(event.type==='status' && event.status==='serial-wait'){
+        retrying=true;
+        xterm.writeln('\r\n\x1b[33m[Waiting for the same USB adapter]\x1b[0m');
+      }
       if(event.type==='status' && event.status==='reconnect-wait'){
         retrying=true;
         xterm.writeln('\r\n\x1b[33m[Retry '+event.attempt+'/'+event.maxAttempts+

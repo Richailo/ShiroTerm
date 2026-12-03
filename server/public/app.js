@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 let session={authenticated:false};
+let latestServerRelease='';
 const pendingCode=new URL(location.href).searchParams.get('code')||'';
 if(location.search)history.replaceState(null,'','/console');
 function notice(message,error=false){$('notice').textContent=message;$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
@@ -33,6 +34,7 @@ function renderSession(){
   $('login-panel').hidden=session.authenticated;$('dashboard').hidden=!session.authenticated;
   $('logout').hidden=!session.authenticated;$('identity').textContent=session.user||'';
   $('admin-panel').hidden=!session.admin;
+  $('updates-panel').hidden=!session.admin;
   if(!session.authenticated){
     for(const id of ['devices','users','vaults'])$(id).replaceChildren();
     for(const input of document.querySelectorAll('input[type=password]'))input.value='';
@@ -80,9 +82,34 @@ async function checkCode(){
   $('approve').disabled=data.approved;
 }
 async function loadDashboard(){
-  await Promise.all([refreshDevices(),refreshVaults(),refreshVault(),refreshUsers()]);
+  await Promise.all([refreshDevices(),refreshVaults(),refreshVault(),refreshUsers(),refreshUpdates()]);
   if($('pair-code').value)await checkCode();
 }
+async function refreshUpdates(){
+  if(!session.admin)return;
+  const state=await api('/console/api/updates');
+  latestServerRelease=state.latest||'';
+  $('updates-summary').textContent='Installed '+state.current+
+    (state.latest?' · Latest verified '+state.latest:'')+
+    ' · Sync protocol '+state.syncProtocol+
+    (state.nextProtocol?' · Update protocol '+state.nextProtocol:'')+
+    (state.configured?' · '+(state.message||state.phase):' · Host updater is unavailable');
+  $('updates-changelog').textContent=state.notes||'';
+  $('updates-changelog').hidden=!state.notes;
+  $('updates-check').hidden=!state.configured;
+  $('updates-install').hidden=state.phase!=='available';
+  $('updates-history').replaceChildren(...state.history.map(item=>row(
+    item.version+' · '+item.result,new Date(item.time).toLocaleString()+' · '+item.user)));
+}
+$('updates-check').addEventListener('click',event=>void action(event.currentTarget,async()=>{
+  await api('/console/api/updates/check',{});notice('Update check queued.');
+}));
+$('updates-install').addEventListener('click',event=>void action(event.currentTarget,async()=>{
+  if(!window.confirm('Install signed ShiroTerm Server '+latestServerRelease+
+    '? Synchronization will pause while the service restarts.'))return;
+  await api('/console/api/updates/install',{version:latestServerRelease});notice('Server update queued.');
+}));
+setInterval(()=>{if(session.admin)void refreshUpdates().catch(()=>{});},5000);
 $('login-form').addEventListener('submit',event=>{
   event.preventDefault();const form=event.currentTarget;
   void action(form.querySelector('button'),async()=>{
