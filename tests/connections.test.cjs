@@ -177,7 +177,15 @@ test('connection vault sync keeps local port and executable choices, and blocks 
   const db=new Database(path.join(directory,'sync'));
   t.after(async()=>{db.close();await fs.rm(directory,{recursive:true,force:true});});
   db.createUser('tester','fixture');
-  const a=new Store(path.join(directory,'one')),b=new Store(path.join(directory,'two'));
+  // Do not import an operator's real legacy Windows profiles into this fixture.
+  const previousLocalAppData=process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA=directory;
+  let a,b;
+  try{a=new Store(path.join(directory,'one'));b=new Store(path.join(directory,'two'));}
+  finally{
+    if(previousLocalAppData===undefined)delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA=previousLocalAppData;
+  }
   const first=new SyncClient(a),second=new SyncClient(b);
   for(const client of [first,second]){
     Object.assign(client,{user:'tester',token:'test-token',endpoint:'https://test.invalid',
