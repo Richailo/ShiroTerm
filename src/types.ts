@@ -115,6 +115,7 @@ export interface ShiroBridge {
   syncDownload():Promise<SyncStatus>;
   syncAutoSet(enabled:boolean):Promise<SyncStatus>;
   syncAutoTick(themes:import('./terminal-themes').TerminalThemePreferences):Promise<SyncStatus>;
+  syncResolveRemote(themes:import('./terminal-themes').TerminalThemePreferences):Promise<SyncStatus>;
   syncResolveLocal(themes:import('./terminal-themes').TerminalThemePreferences):Promise<SyncStatus>;
   syncHistory():Promise<SyncVersion[]>;
   syncRestoreVersion(revision:number):Promise<SyncStatus>;
