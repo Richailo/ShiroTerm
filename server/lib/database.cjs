@@ -3,6 +3,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
 const {fail,text}=require('./errors.cjs');
+function snapshotSchema(blob){
+  const marker=Buffer.from(blob?.salt||'','base64').subarray(0,4).toString('hex');
+  return marker==='53544333'?3:marker==='53544b32'?2:1;
+}
 function envelope(raw){
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||
     Object.keys(raw).sort().join(',')!=='data,iv,salt,tag')fail(400,'Invalid encrypted snapshot');
@@ -83,6 +87,8 @@ class Database {
     return this.transaction(()=>{
       const vault=this.vault(username,id),current=this.snapshot(username,id);
       if(current.revision!==input.expected_revision)fail(409,'Conflict: remote configuration changed');
+      if(snapshotSchema(current.blob)>snapshotSchema(input.blob))
+        fail(409,'Upgrade ShiroTerm before replacing this encrypted vault');
       const revision=current.revision+1,updated=this.now();
       this.run('INSERT INTO snapshots(vault,revision,blob,updated) VALUES(?,?,?,?)',vault.id,revision,blob,updated);
       this.run('DELETE FROM snapshots WHERE vault=? AND revision<=?',vault.id,revision-this.historyLimit);

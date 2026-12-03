@@ -75,6 +75,16 @@
             <button type="submit">Create account</button>
           </form>
         </section>
+        <section id="updates-panel" class="card" hidden>
+          <div class="card-title"><h2>Server updates</h2></div>
+          <p id="updates-summary" role="status"></p>
+          <pre id="updates-changelog" class="update-notes" hidden></pre>
+          <div class="actions">
+            <button type="button" class="secondary" id="updates-check">Check for updates</button>
+            <button type="button" id="updates-install" hidden>Install verified update</button>
+          </div>
+          <details><summary>Update history</summary><div id="updates-history" class="list"></div></details>
+        </section>
       </div>
     </div>
   </main>

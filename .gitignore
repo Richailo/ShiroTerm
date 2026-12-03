@@ -8,6 +8,8 @@ portal-login-qa.png
 tests/screenshots/
 tools/archive_legacy.py
 electron/sync-ca.pem
+electron/update-public.pem
+native/bin/
 .env
 .env.*
 !server/.env.example

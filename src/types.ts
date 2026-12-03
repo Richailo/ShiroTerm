@@ -1,18 +1,35 @@
 export interface Host {
   Id:string; Name:string; Host:string; User:string;
-  Protocol:'SSH'|'SFTP'|'RDP'|'TELNET'; Port:number;
+  Protocol:'SSH'|'SFTP'|'RDP'|'TELNET'|'SERIAL'|'WINBOX'; Port:number;
   FolderId:string; CredentialId:string; Tags:string; Notes:string; Favorite:boolean;
-  KeyFile:string; JumpHost:string; AutoReconnect:boolean;
+  KeyFile:string; KeyId?:string; JumpHost:string; AutoReconnect:boolean;
   HasStoredPassword?:boolean;
   SshKeepAliveSeconds:number;
   DetectedPlatform?:string;DetectedRole?:string;DetectedVersion?:string;
   DetectedAt?:string;PlatformOverride?:string;
+  Serial?:SerialOptions;SerialPort?:string;SerialIdentity?:string;
+  WinBoxPath?:string;WinBoxWorkspace?:string;DeviceId?:string;
+  WebFig?:''|'https'|'http';WebFigPort?:number;
 }
+export interface SerialOptions {BaudRate:number;DataBits:number;StopBits:number;
+  Parity:'none'|'even'|'odd';Flow:'none'|'software'|'hardware';Dtr:boolean;Rts:boolean;
+  LineEnding:'CR'|'LF'|'CRLF';CharacterDelay:number;LineDelay:number}
+export interface SerialPort {path:string;name:string;manufacturer:string;vendorId:string;productId:string;identity:string}
+export interface SerialPreset {Id:string;Name:string;Note:string;Serial:SerialOptions}
+export interface ConnectionSettings {Serial:SerialOptions;WinBoxAuto:boolean;WinBoxPath:string;
+  WinBoxPort:number;WinBoxWorkspace:string}
+export interface WinBoxInfo {executable:string;version:string;arguments:boolean;workspace:boolean;download:string}
+export type WinBoxLaunch={launched:false;download:string}|{launched:true;pid:number;target:string;username:string;
+  prefilled:boolean;workspaceApplied:boolean;version:string}
 export interface Folder {Id:string;Name:string;ParentId:string}
 export interface Credential {Id:string;Name:string;User:string;Notes:string;VaultItemId?:string;HasStoredPassword?:boolean}
 export interface Snippet {Id:string;Name:string;Command:string}
 export interface KnownHost {id:string;hash:string;verifiedAt:string}
-export interface Profiles {Sessions:Host[];Folders:Folder[];Credentials:Credential[];Macros:Snippet[];imported:boolean}
+export interface SshKey {Id:string;Name:string;Algorithm:string;PublicKey:string;Fingerprint:string;
+  CreatedAt:string;Protected:boolean;Synced:boolean;SyncPassphrase:boolean}
+export interface SshKeyInput {Name:string;synced:boolean;syncPassphrase:boolean;passphrase:string}
+export interface Profiles {Sessions:Host[];Folders:Folder[];Credentials:Credential[];Macros:Snippet[];
+  SshKeys?:SshKey[];ConnectionPresets?:SerialPreset[];imported:boolean}
 export interface VaultServerStatus {configured:boolean;connected:boolean;server:string;account:string;lastSync:number;lastAttempt:number;lastError:string;expiresInSeconds:number;itemCount:number;syncIntervalSeconds:number}
 export interface VaultServerItem {id:string;name:string;username:string;revisionDate:string;organization:boolean}
 export interface VaultWriteResult {id:string;name:string;revisionDate:string}
@@ -34,12 +51,49 @@ export interface SshEvent {
 export interface ActivityRecord {id:string;time:string;type:'status'|'error'|'verify';sessionId:string;host:string;status:string;message:string;changed:boolean}
 export interface LocalForwardRule {id:string;sessionId:string;listenPort:number;targetHost:string;targetPort:number}
 export interface Session {
-  id:string;hostId:string;name:string;protocol:'SSH'|'SFTP'|'TELNET';status:string;
+  id:string;hostId:string;name:string;protocol:'SSH'|'SFTP'|'TELNET'|'SERIAL';status:string;
   error?:string;retryAttempt?:number;retryMax?:number;retryDelayMs?:number;
+  recording?:boolean;
 }
 export interface ServerCertificate {subject:string;fingerprint:string;validTo:string}
+export interface UpdatePreferences {checkOnStartup:boolean;background:boolean;autoDownload:boolean;
+  installOnQuit:boolean;notifications:boolean;channel:'stable'|'beta'|'nightly';skipped:string}
+export interface UpdateStatus {phase:string;error:string;current:string;latest:string;notes:string;
+  size:number;progress:{transferred:number;total:number;bytesPerSecond:number}|null;
+  supported:boolean;installType:string;target:string;preferences:UpdatePreferences}
 export interface ShiroBridge {
   profiles():Promise<Profiles>;
+  connectionSettings():Promise<ConnectionSettings>;
+  saveConnectionSettings(value:ConnectionSettings):Promise<ConnectionSettings>;
+  serialPorts():Promise<SerialPort[]>;
+  serialPresets():Promise<SerialPreset[]>;
+  saveSerialPreset(value:SerialPreset):Promise<SerialPreset>;
+  removeSerialPreset(id:string):Promise<SerialPreset[]>;
+  connectSerial(args:{id:string;sessionId:string}):Promise<{sessionId:string}>;
+  serialBreak(id:string):Promise<unknown>;
+  serialRecord(id:string,enabled:boolean):Promise<boolean>;
+  chooseWinBox():Promise<string>;
+  detectWinBox(override?:string):Promise<WinBoxInfo>;
+  openWinBoxDownloads():Promise<void>;
+  testWinBox(override?:string):Promise<WinBoxLaunch>;
+  openWinBox(id:string):Promise<WinBoxLaunch>;
+  openWebFig(id:string):Promise<void>;
+  updateStatus():Promise<UpdateStatus>;
+  checkUpdates():Promise<UpdateStatus>;
+  updateSettings(input:Partial<UpdatePreferences>):Promise<UpdateStatus>;
+  downloadUpdate():Promise<UpdateStatus>;
+  installUpdate():Promise<boolean>;
+  skipUpdate():Promise<UpdateStatus>;
+  acknowledgeUpdate():Promise<void>;
+  onUpdateStatus(listener:(status:UpdateStatus)=>void):()=>void;
+  generateSshKey(input:SshKeyInput & {algorithm:string}):Promise<SshKey>;
+  importSshKey(input:SshKeyInput):Promise<SshKey|null>;
+  editSshKey(id:string,input:SshKeyInput):Promise<SshKey>;
+  removeSshKey(id:string):Promise<boolean>;
+  assignSshKey(id:string,hosts:string[]):Promise<boolean>;
+  copySshKey(id:string):Promise<boolean>;
+  exportSshKey(id:string,privateKey:boolean):Promise<boolean>;
+  installSshKey(id:string,sessionId:string):Promise<boolean>;
   syncLogin(input:{url:string;username:string;password:string;passphrase:string}):Promise<SyncStatus>;
   syncPairStart(input:{url:string}):Promise<{code:string;expiresIn:number;portalUrl:string;server:string;browserOpened:boolean}>;
   syncPairPoll():Promise<{status:'idle'|'pending'|'approved'|'expired'} & Partial<SyncStatus>>;
@@ -88,7 +142,7 @@ export interface ShiroBridge {
   connect(args:{id:string;password?:string;keyPassphrase?:string;jumpPassphrase?:string;cols?:number;rows?:number;sessionId?:string}):Promise<{sessionId:string}>;
   openRdp(id:string):Promise<{address:string;external:true;client?:string;processId:number|null}>;
   connectTelnet(args:{id:string;sessionId:string}):Promise<{sessionId:string}>;
-  write(id:string,data:string):Promise<void>;
+  write(id:string,data:string,paste?:boolean):Promise<void>;
   terminalHistory(id:string):string;
   forgetTerminal(id:string):void;
   resize(id:string,cols:number,rows:number):Promise<void>;

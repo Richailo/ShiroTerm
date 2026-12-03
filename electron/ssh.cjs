@@ -72,10 +72,17 @@ class Connections {
       options.password=credentials;
       options.tryKeyboard=true;
     }
-    const key=profile.KeyFile||'';
+    const key=profile.KeyId||profile.KeyFile||'';
     if(!credentials&&!key)throw new Error(
       'No SSH authentication configured. Enter a password or choose a private key.');
-    if(key)Object.assign(options,loadPrivateKey(key,keyPassphrase));
+    if(key){
+      const material=profile.KeyId?this.store.sshKeyAuthentication(profile.KeyId,keyPassphrase):
+        loadPrivateKey(key,keyPassphrase);
+      if(material.privateKey.isPrivateKey?.()){
+        options.authHandler=['none',...(credentials?['password']:[]),
+          {type:'publickey',username,key:material.privateKey},...(credentials?['keyboard-interactive']:[])];
+      }else Object.assign(options,material);
+    }
     return options;
   }
   findJump(profile){
@@ -181,7 +188,8 @@ class Connections {
     readyPromise.catch(()=>{});
     const record={
       client,gateway:null,jumpChannel:null,stream:null,sftp:null,sftpPromise:null,
-      profile,closing:false,ready:false,manual:false,retryBlocked:false,
+      profile,username:options.username,vaultId:this.store.activeVaultId,
+      closing:false,ready:false,manual:false,retryBlocked:false,
       readyPromise,signalReady,signalError,
       cols:Math.max(20,Math.min(500,cols|0)),
       rows:Math.max(5,Math.min(200,rows|0))

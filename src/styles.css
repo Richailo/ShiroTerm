@@ -347,7 +347,7 @@ button{background:none;border:0}button svg{flex-shrink:0}
 .credential-modal-heading .trust-icon{margin:0 0 13px}
 .credential-modal-heading .icon-button{margin:-5px -5px 0 0}
 .credential-modal .field{font-size:12px;margin:12px 0 13px}
-.credential-modal .field input{height:41px;padding:0 13px;
+.credential-modal .field :is(input,select){height:41px;padding:0 13px;
   border:1px solid #49536d;background:#21283a;border-radius:9px;
   width:100%;color:#e8eefc}
 .credential-modal .field input:focus{border-color:#4e9ef0;outline:none;
@@ -1485,6 +1485,36 @@ button{background:none;border:0}button svg{flex-shrink:0}
  justify-content:center;min-height:55%;gap:11px;text-align:center}
 .keychain-empty-center p{margin:0}
 .keychain-empty-center svg{color:var(--simple-accent)}
+.keychain-tabs,.ssh-keys-actions{display:flex;flex-wrap:wrap;gap:8px;padding:10px 18px;
+  border-bottom:1px solid var(--simple-edge)}
+.keychain-tabs button[aria-pressed=true]{border-color:var(--simple-accent)}
+.ssh-keys-actions{justify-content:flex-end}
+.ssh-key-details{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 14px;margin:0}
+.ssh-key-details dt{color:var(--simple-muted)}
+.ssh-key-details dd{margin:0;overflow-wrap:anywhere}
+.ssh-key-options{margin-top:22px;border-top:1px solid var(--simple-edge);padding-top:18px}
+.ssh-key-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.ssh-key-hosts{max-height:210px;overflow:auto}
+.update-modal{width:min(640px,95vw);max-height:90vh;overflow:auto;display:grid;gap:14px}
+.update-modal h2,.update-modal h3{margin:0}
+.update-notes{margin:8px 0 0;padding:12px;max-height:190px;overflow:auto;white-space:pre-wrap;
+  overflow-wrap:anywhere;border:1px solid var(--ui-border,var(--border));font:inherit}
+.update-progress{display:grid;gap:6px}
+.update-progress progress{width:100%;accent-color:var(--ui-accent,var(--accent))}
+.application-menu{position:relative;margin-top:auto}
+.application-menu summary{cursor:pointer;list-style:none}
+.application-menu summary::-webkit-details-marker{display:none}
+.application-menu .host-context-menu{position:absolute;bottom:calc(100% + 6px);left:6px;min-width:190px}
+.connection-modal{width:min(650px,95vw);max-height:90vh;overflow:auto;display:grid;gap:14px}
+.connection-modal :is(h2,h3){margin:0}
+.connection-modal h2{display:flex;align-items:center;gap:8px}
+.settings-protocol-tabs{display:flex;gap:8px}
+.settings-protocol-tabs [aria-pressed=true]{border-color:var(--ui-accent,var(--accent))}
+.serial-port-choice{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:end;gap:8px}
+.serial-port-choice button{min-height:34px}
+.connection-detection{display:grid;gap:4px;overflow-wrap:anywhere}
+.connection-modal .field :is(input,select){min-height:36px;width:100%;min-width:0;padding:6px 9px;
+  color:var(--text);background:var(--ui-raised,var(--raised));border:1px solid var(--ui-border,var(--border));border-radius:7px}
 @media(max-width:710px){
  .vaults-content{padding:16px 13px 30px}
  .vaults-panel{padding:16px}

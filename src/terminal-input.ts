@@ -5,10 +5,10 @@ export class TerminalInputQueue {
   private tail:Promise<void>=Promise.resolve();
   private pending:Promise<void>=this.tail;
   private closed=false;
-  private send:(data:string)=>Promise<unknown>;
-  constructor(send:(data:string)=>Promise<unknown>){this.send=send;}
+  private send:(data:string,paste:boolean)=>Promise<unknown>;
+  constructor(send:(data:string,paste:boolean)=>Promise<unknown>){this.send=send;}
 
-  write(data:string):Promise<void>{
+  write(data:string,paste=false):Promise<void>{
     const pending=this.tail.then(async()=>{
       for(let start=0;start<data.length;){
         if(this.closed)throw new Error('Terminal session is closed');
@@ -17,7 +17,7 @@ export class TerminalInputQueue {
         // and preserve CRLF for Telnet's newline conversion.
         if(end<data.length&&((data.charCodeAt(end-1)>=0xd800&&data.charCodeAt(end-1)<=0xdbff)
           ||(data[end-1]==='\r'&&data[end]==='\n')))end--;
-        await this.send(data.slice(start,end));
+        await this.send(data.slice(start,end),paste);
         start=end;
       }
     });

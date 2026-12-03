@@ -1,12 +1,19 @@
 # ShiroTerm
 
-SSH terminal and SFTP file manager for **Windows and Linux**. Built with Electron,
-React, TypeScript, xterm.js and ssh2. Free and open source under the MIT license.
+SSH terminal, SFTP file manager and Serial Console with MikroTik WinBox
+integration. Built with Electron, React, TypeScript, xterm.js and ssh2.
 
 **[Download the latest release](https://github.com/Richailo/ShiroTerm/releases/latest)**
 
 ShiroTerm works without an account or a synchronization server. Your local hosts,
-credentials, snippets and SSH sessions are available immediately.
+credentials, snippets and terminal sessions are available immediately.
+
+Choose **Serial** when adding a host to use a local console. Choose **WinBox**
+to launch the official MikroTik application. Use **Link to device** in the
+host editor to expose related connections together in the host action menu.
+Configure device profiles and executable discovery in **Connection settings**.
+See [Connections documentation](docs/connections.md) for setup, model defaults,
+WinBox capabilities and migration.
 
 ## Screenshots
 
@@ -92,7 +99,8 @@ that server to be reachable.
 The independent passphrase used to decrypt synchronized profile backups is kept
 only in memory and must be entered again when unlocking those backups. It is
 separate from remembered account login. Host metadata and snapshots can sync;
-local encrypted passwords and private keys are not uploaded as part of profiles.
+Local SSH passwords and file paths stay on the device. Keys explicitly enabled
+for synchronization travel inside the encrypted vault snapshot.
 
 HTTPS certificates are verified with public and operating-system trust roots.
 For a private or self-signed server, choose **Certyfikat HTTPS** in **Sync Server**,
@@ -118,7 +126,12 @@ credentials are never bundled or published.
 
 ## Build from source
 
-Use Node.js 24 LTS and npm (Node.js 22.12 or newer is supported).
+Use Node.js 24.7 or newer and npm.
+
+Build the serial helper on a runner matching the target platform and
+architecture. Windows builds use the .NET Framework C# compiler, Linux uses a
+C compiler, and macOS uses the Xcode command-line tools. The desktop archives
+include the native helper. `npm run native:build` also builds it for development.
 
 ```sh
 npm ci
@@ -173,3 +186,67 @@ credentials, private keys and connection metadata from attachments.
 
 [MIT](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency
 licenses and trademark acknowledgments.
+## SSH Keys and signed updates
+
+Open **Keychain → SSH Keys** to generate Ed25519, RSA 3072 or ECDSA P-256
+keys, or import an OpenSSH, PEM (including PKCS#8), or PuTTY PPK v2/v3
+key. Import and generation run in memory. Private materials are stored
+using the system credential store. On Linux, unlock a supported OS keyring.
+
+An SSH/SFTP host can use a key from Keychain or an existing local key file.
+To migrate a host, import its private key into Keychain and select that key
+for the host. ShiroTerm keeps the original file path as a local fallback.
+The host can also be assigned in Keychain. Keys created or imported on a
+device are local by default. Select **Sync in this vault** to include the
+key and its host assignments in the next encrypted profile sync.
+
+Key passphrases are prompted for when connecting. Select **Synchronize key
+passphrase** to save and transfer a protected key's passphrase inside the
+encrypted vault. This setting defaults to off. Historical snapshots may
+retain previously synchronized keys and passphrases until the server's
+retention removes them. Removing a Keychain entry does not remove a copy
+of its public key already installed on a server.
+
+When a second device is authorized, select the same private vault and
+unlock it with the same recovery passphrase. Download the snapshot first,
+then enable automatic sync on both devices. ShiroTerm merges independent
+changes by UUID, including offline edits and deletions. Conflicting edits
+require explicit resolution. Use the existing encrypted version history to
+recover older data. Device revocation blocks subsequent server access.
+Rotate a key or remove its public authorization when a device that already
+downloaded the key is compromised.
+
+For remote installation, open an SSH or SFTP session to the destination and
+verify the server's host key. Select the session in Keychain and confirm the
+account, destination and public fingerprint. This operation targets the
+authenticated account's POSIX `~/.ssh/authorized_keys`.
+
+Open **Check for Updates** from the application menu. The updater selects a
+matching portable archive for the platform and architecture, shows the
+signed changelog and checks SHA-256 after downloading. The launcher
+preserves the application path, backs up the user profile and restores the
+previous app if the new version fails to start. Settings include Stable,
+Beta and Nightly, background checks, notifications, automatic downloads,
+installation on close and version skipping. An active connection requires
+confirmation before an update restarts the application.
+
+Desktop builds before 0.3.0 require a one-time installation from a trusted
+archive. Install into a clean, user-writable directory and launch the new
+build as the same OS user to reuse the existing profile and pairing. Keep
+the previous installation until the new build and profile are verified.
+The built-in updater applies full archives to portable installations and
+per-user Windows installations. Upgrade Debian installations with the signed
+release's `.deb`.
+
+Windows GitHub releases require Authenticode signatures on the application,
+serial helper, installer and uninstaller. See [Windows signing](docs/windows-signing.md)
+for the release configuration and local verification commands.
+
+Release owners must pin the Ed25519 public key in the GitHub Actions
+`SHIROTERM_UPDATE_PUBLIC_KEY` variable and store its private counterpart
+as the protected `SHIROTERM_RELEASE_SIGNING_KEY` secret. The signer rejects
+any mismatch. Use tags `v0.3.0`, `v0.4.0-beta.1` or
+`v0.4.0-nightly.20261203`, matching the version in the desktop
+`package.json` and lockfile. macOS releases also require the Developer ID
+signing identity and CI certificate secrets defined in the build workflow.
+Upgrade testing should precede signed tag publication.

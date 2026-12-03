@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-22.04]
+        os: [windows-latest, ubuntu-22.04, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -22,7 +22,40 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Pin update trust key
+        shell: bash
+        env:
+          UPDATE_PUBLIC_KEY: ${{ vars.SHIROTERM_UPDATE_PUBLIC_KEY }}
+          TAG_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          if [ -n "$UPDATE_PUBLIC_KEY" ]; then
+            printf '%s\n' "$UPDATE_PUBLIC_KEY" > electron/update-public.pem
+          elif [ "$TAG_BUILD" = true ]; then
+            echo 'The release update trust key is missing' >&2
+            exit 1
+          fi
+      - name: Configure macOS release signing
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          SIGNING_IDENTITY: ${{ vars.SHIROTERM_MAC_SIGN_IDENTITY }}
+          CERTIFICATE: ${{ secrets.SHIROTERM_MAC_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.SHIROTERM_MAC_CERTIFICATE_PASSWORD }}
+        run: |
+          test -n "$SIGNING_IDENTITY"
+          test -n "$CERTIFICATE"
+          keychain="$RUNNER_TEMP/shiroterm-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          printf '%s' "$CERTIFICATE" | base64 -D > "$RUNNER_TEMP/shiroterm.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/shiroterm.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          echo "SHIROTERM_MAC_SIGN_IDENTITY=$SIGNING_IDENTITY" >> "$GITHUB_ENV"
+          rm "$RUNNER_TEMP/shiroterm.p12"
       - run: npm run check
+      - run: npm run lint
+      - run: npm audit --omit=dev --audit-level=high
       - name: Test real Electron SSH and SFTP on Windows
         if: runner.os == 'Windows'
         run: npm run test:native
@@ -43,31 +76,165 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a npm run test:sync-tls -- --packaged
       - run: npm run archive
+      - name: Provision Inno Setup for Windows build checks
+        if: runner.os == 'Windows' && !startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: ./tools/prepare-inno.ps1
+      - run: npm run installer
+        if: runner.os != 'Windows' || !startsWith(github.ref, 'refs/tags/v')
+      - name: Check Windows per-user installer
+        if: runner.os == 'Windows' && !startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem release/*-setup.exe | Select-Object -First 1).FullName
+          $target = Join-Path $env:RUNNER_TEMP 'shiroterm-installer-smoke'
+          $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART', ('/DIR="' + $target + '"')) -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if (!(Test-Path (Join-Path $target 'ShiroTerm.exe')) -or !(Test-Path (Join-Path $target 'resources/shiroterm-serial.exe'))) { exit 1 }
+      - name: Check Debian package contents
+        if: runner.os == 'Linux'
+        run: dpkg-deb --contents release/*.deb | grep -F 'opt/shiroterm/resources/shiroterm-serial'
+      - name: Check macOS disk image
+        if: runner.os == 'macOS'
+        run: hdiutil verify release/*.dmg
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os != 'Windows' || !startsWith(github.ref, 'refs/tags/v')
         with:
-          name: ShiroTerm-${{ runner.os }}
+          name: ShiroTerm-Ready-${{ runner.os }}
           path: |
             release/*.zip
             release/*.tar.gz
+            release/*-setup.exe
+            release/*.deb
+            release/*.dmg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: ShiroTerm-Windows-Unsigned
+          path: release/ShiroTerm-*-win32-x64.zip
+          if-no-files-found: error
+  windows-sign:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      SHIROTERM_WINDOWS_SIGNING_PUBLISHER: ${{ vars.SHIROTERM_WINDOWS_SIGNING_PUBLISHER }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: ShiroTerm-Windows-Unsigned
+          path: release
+      - name: Prepare Windows signing inputs
+        shell: pwsh
+        env:
+          ARTIFACT_SIGNING_ENDPOINT: ${{ vars.SHIROTERM_ARTIFACT_SIGNING_ENDPOINT }}
+          ARTIFACT_SIGNING_ACCOUNT: ${{ vars.SHIROTERM_ARTIFACT_SIGNING_ACCOUNT }}
+          ARTIFACT_SIGNING_PROFILE: ${{ vars.SHIROTERM_ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($setting in @($env:SHIROTERM_WINDOWS_SIGNING_PUBLISHER,$env:ARTIFACT_SIGNING_ENDPOINT,$env:ARTIFACT_SIGNING_ACCOUNT,$env:ARTIFACT_SIGNING_PROFILE)) {
+            if ([string]::IsNullOrWhiteSpace($setting)) { throw 'Configure the windows-signing environment before publishing.' }
+          }
+          if ($env:ARTIFACT_SIGNING_ENDPOINT -notmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') {
+            throw 'Select the regional Azure Artifact Signing endpoint.'
+          }
+          $version = node -p "require('./package.json').version"
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw 'The Windows package version must match the release tag.' }
+          tar.exe -xf "release/ShiroTerm-$version-win32-x64.zip" -C release
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows build archive could not be extracted.' }
+          $signing = Join-Path $env:RUNNER_TEMP 'shiroterm-signing'
+          nuget install Microsoft.ArtifactSigning.Client -Version 1.0.151 -Source https://api.nuget.org/v3/index.json -OutputDirectory $signing -ExcludeVersion -NonInteractive
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact Signing client installation failed.' }
+          $dlib = Join-Path $signing 'Microsoft.ArtifactSigning.Client\bin\x64\Azure.CodeSigning.Dlib.dll'
+          if (!(Test-Path -LiteralPath $dlib -PathType Leaf)) { throw 'Artifact Signing client DLL is missing.' }
+          $metadata = Join-Path $signing 'metadata.json'
+          @{
+            Endpoint = $env:ARTIFACT_SIGNING_ENDPOINT
+            CodeSigningAccountName = $env:ARTIFACT_SIGNING_ACCOUNT
+            CertificateProfileName = $env:ARTIFACT_SIGNING_PROFILE
+            ExcludeCredentials = @(
+              'EnvironmentCredential', 'WorkloadIdentityCredential', 'ManagedIdentityCredential',
+              'SharedTokenCacheCredential', 'VisualStudioCredential', 'VisualStudioCodeCredential',
+              'AzurePowerShellCredential', 'AzureDeveloperCliCredential', 'InteractiveBrowserCredential', 'BrokerCredential'
+            )
+          } | ConvertTo-Json | Set-Content -LiteralPath $metadata -Encoding utf8NoBOM
+          "SHIROTERM_ARTIFACT_SIGNING_DLIB=$dlib" >> $env:GITHUB_ENV
+          "SHIROTERM_ARTIFACT_SIGNING_METADATA=$metadata" >> $env:GITHUB_ENV
+      - name: Provision Inno Setup
+        shell: pwsh
+        run: ./tools/prepare-inno.ps1
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.SHIROTERM_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.SHIROTERM_SIGNING_TENANT_ID }}
+          subscription-id: ${{ vars.SHIROTERM_SIGNING_SUBSCRIPTION_ID }}
+      - name: Sign release binaries, setup and uninstaller
+        shell: pwsh
+        run: |
+          & ./tools/windows-signing.ps1 -Mode SignPackage -Path release/ShiroTerm-win32-x64
+          & ./tools/windows-signing.ps1 -Mode VerifyPackage -Path release/ShiroTerm-win32-x64
+          npm run installer
+          if ($LASTEXITCODE -ne 0) { throw 'Signed installer build failed.' }
+          npm run archive
+          if ($LASTEXITCODE -ne 0) { throw 'Signed portable archive build failed.' }
+      - name: Verify the signed installed application
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $setup = (Get-Item -LiteralPath "release/ShiroTerm-$version-win32-x64-setup.exe").FullName
+          & ./tools/windows-signing.ps1 -Mode VerifyFile -Path $setup
+          $target = Join-Path $env:RUNNER_TEMP 'shiroterm-signed-installer-smoke'
+          $process = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART', ('/DIR="' + $target + '"')) -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Signed installer failed with exit code $($process.ExitCode)." }
+          & ./tools/windows-signing.ps1 -Mode VerifyPackage -Path $target
+          $uninstallers = @(Get-ChildItem -LiteralPath $target -Filter 'unins*.exe' -File)
+          if ($uninstallers.Count -ne 1) { throw 'Expected exactly one installed uninstaller.' }
+          & ./tools/windows-signing.ps1 -Mode VerifyFile -Path $uninstallers[0].FullName
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ShiroTerm-Ready-Windows
+          path: |
+            release/ShiroTerm-*-win32-x64.zip
+            release/ShiroTerm-*-win32-x64-setup.exe
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, windows-sign]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          pattern: ShiroTerm-*
+          pattern: ShiroTerm-Ready-*
           path: release
           merge-multiple: true
       - name: Publish verified packages
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          SHIROTERM_UPDATE_PUBLIC_KEY: ${{ vars.SHIROTERM_UPDATE_PUBLIC_KEY }}
+          SHIROTERM_RELEASE_SIGNING_KEY: ${{ secrets.SHIROTERM_RELEASE_SIGNING_KEY }}
         run: |
+          node tools/sign-release.cjs desktop release
           cd release
-          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" *.zip *.tar.gz SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "ShiroTerm $RELEASE_TAG" --notes-file ../RELEASE_NOTES.md --verify-tag
+          sha256sum *.zip *.tar.gz *-setup.exe *.deb *.dmg > SHA256SUMS.txt
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" *.zip *.tar.gz *-setup.exe *.deb *.dmg SHA256SUMS.txt shiroterm-update.json shiroterm-update.json.sig --repo "$GITHUB_REPOSITORY" --title "ShiroTerm $RELEASE_TAG – Serial Console & MikroTik WinBox Integration" --notes-file ../RELEASE_NOTES.md --verify-tag "${flags[@]}"

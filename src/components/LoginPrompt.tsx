@@ -1,18 +1,19 @@
 import {useState,type FormEvent} from 'react';
 import {FolderOpen,KeyRound,LockKeyhole,Server,X} from 'lucide-react';
-import type {Host} from '../types';
+import type {Host,SshKey} from '../types';
 
 export interface LoginValues {
   username:string;password:string;remember:boolean;
-  keyFile:string;keyPassphrase:string;jumpPassphrase:string;
+  keyFile:string;keyId:string;keyPassphrase:string;jumpPassphrase:string;
 }
-export default function LoginPrompt({host,username,reason,gatewayKey,hasSavedPassword,onSubmit,onCancel}:{
-  host:Host;username:string;reason?:string;gatewayKey:boolean;hasSavedPassword:boolean;
+export default function LoginPrompt({host,username,reason,keys,gateway,hasSavedPassword,onSubmit,onCancel}:{
+  host:Host;username:string;reason?:string;keys:SshKey[];gateway?:Host;hasSavedPassword:boolean;
   onSubmit:(values:LoginValues)=>Promise<void>;onCancel:()=>void;
 }){
   const [user,setUser]=useState(username);
   const [password,setPassword]=useState('');
   const [keyFile,setKeyFile]=useState(host.KeyFile||'');
+  const [keyId,setKeyId]=useState(host.KeyId||'');
   const [remember,setRemember]=useState(false);
   const [keyPassphrase,setKeyPassphrase]=useState('');
   const [jumpPassphrase,setJumpPassphrase]=useState('');
@@ -21,12 +22,12 @@ export default function LoginPrompt({host,username,reason,gatewayKey,hasSavedPas
   const submit=async(event:FormEvent)=>{
     event.preventDefault();
     if(!user.trim()){setError('Enter your SSH username.');return;}
-    if(!password&&!keyFile&&!hasSavedPassword){
+    if(!password&&!keyId&&!keyFile&&!hasSavedPassword){
       setError('Enter an SSH password or choose an existing private key.');return;
     }
     setWorking(true);setError('');
     try{
-      await onSubmit({username:user.trim(),password,remember,keyFile,
+      await onSubmit({username:user.trim(),password,remember,keyFile,keyId,
         keyPassphrase,jumpPassphrase});
       setPassword('');setKeyPassphrase('');setJumpPassphrase('');
     }catch(e){setError(e instanceof Error?e.message:String(e));}
@@ -56,7 +57,14 @@ export default function LoginPrompt({host,username,reason,gatewayKey,hasSavedPas
       <label className="check-row"><input type="checkbox" checked={remember}
         disabled={!password} onChange={e=>setRemember(e.target.checked)}/>
         Save password securely for this host</label>
-      <div className="credential-key-picker">
+      {(keys.length>0||keyId)&&<label className="field">SSH key from Keychain
+        <select value={keyId} onChange={e=>setKeyId(e.target.value)}>
+          <option value="">Use local file or password</option>
+          {keyId&&!keys.some(key=>key.Id===keyId)&&<option value={keyId}>Key unavailable</option>}
+          {keys.map(key=><option key={key.Id} value={key.Id}>{key.Name}</option>)}
+        </select>
+      </label>}
+      {!keyId&&<div className="credential-key-picker">
         <div className="field"><span>SSH private key (alternative to a password)</span>
           <div className="credential-key-line">
             <input readOnly aria-label="Selected SSH private key" value={keyFile}
@@ -68,13 +76,15 @@ export default function LoginPrompt({host,username,reason,gatewayKey,hasSavedPas
               }}><FolderOpen size={15}/> Choose key</button>
           </div>
         </div>
-      </div>
-      {keyFile&&<label className="field">Private key passphrase (optional)
+      </div>}
+      {(keyId||keyFile)&&<label className="field">Private key passphrase
         <input type="password" value={keyPassphrase} autoComplete="off"
+          required={keys.some(key=>key.Id===keyId&&key.Protected&&!key.SyncPassphrase)}
           onChange={e=>setKeyPassphrase(e.target.value)}/>
       </label>}
-      {gatewayKey&&<label className="field">Gateway key passphrase (optional)
+      {(gateway?.KeyFile||gateway?.KeyId)&&<label className="field">Gateway key passphrase
         <input type="password" value={jumpPassphrase} autoComplete="off"
+          required={keys.some(key=>key.Id===gateway.KeyId&&key.Protected&&!key.SyncPassphrase)}
           onChange={e=>setJumpPassphrase(e.target.value)}/>
       </label>}
       <div className="modal-actions">

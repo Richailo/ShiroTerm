@@ -2,6 +2,8 @@
 const {app,BrowserWindow,ipcMain,safeStorage,dialog,session,clipboard,shell}=require('electron');
 const path=require('node:path');
 const {Store}=require('./storage.cjs');
+const {registerSshKeys}=require('./ssh-key-actions.cjs');
+const {Updater,registerUpdates}=require('./updater.cjs');
 const {SyncClient}=require('./sync.cjs');
 const {Connections}=require('./ssh.cjs');
 const fileCommander=require('./file-commander.cjs');
@@ -9,12 +11,16 @@ const sftpEditor=require('./commander-editor.cjs');
 const {LocalForwarding}=require('./forwarding.cjs');
 const {Activity}=require('./activity.cjs');
 const {TelnetConnections}=require('./telnet.cjs');
+const {SerialConnections,helperPath}=require('./serial.cjs');
+const {registerConnectionActions,saveHostWithPort}=require('./connection-actions.cjs');
 const {launch:launchRdp,checkReachability:checkRdpReachability}=require('./rdp.cjs');
 const activity=new Activity();
-let win,store,connections,telnet,forwarding,sync;
+let win,store,connections,telnet,serial,forwarding,sync,updater;
+let launchedExternal=false;
 app.setName('ShiroTerm Next');
 if(process.argv.includes('--shiro-smoke') && process.env.SHIROTERM_TEST_USER_DATA)
   app.setPath('userData',process.env.SHIROTERM_TEST_USER_DATA);
+if(!app.requestSingleInstanceLock())app.exit(0);
 if(process.platform==='win32')app.commandLine.appendSwitch('disable-features','CalculateNativeWinOcclusion');
 const limited = (s,max=128) => typeof s==='string' && s.length<=max;
 function createWindow() {
@@ -47,12 +53,26 @@ function createWindow() {
   });
   connections=new Connections(win,store,activity);
   telnet=new TelnetConnections(win,store,activity);
+  serial=new SerialConnections(win,store,activity,{helper:helperPath({packaged:app.isPackaged})});
   forwarding=new LocalForwarding(id=>connections.sessions.get(id));
-  win.on('closed',()=>{forwarding?.stopAll();connections?.closeAll();telnet?.closeAll();win=null;});
+  win.on('close',event=>{
+    if(updater?.phase==='ready'&&updater.preferences.installOnQuit){
+      event.preventDefault();
+      void updater.install();
+    }
+  });
+  win.on('closed',()=>{forwarding?.stopAll();connections?.closeAll();telnet?.closeAll();serial?.closeAll();win=null;});
 }
 app.whenReady().then(()=>{
   session.defaultSession.setPermissionRequestHandler((_web,permission,callback)=>callback(false));
   store=new Store(app.getPath('userData'),safeStorage);
+  updater=new Updater({app,dialog,Notification:require('electron').Notification,getWindow:()=>win,
+    activeSessions:()=>!!connections?.sessions.size||!!serial?.sessions.size||launchedExternal});
+  registerUpdates(ipcMain,updater);
+  void updater.init().catch(()=>{});
+  registerSshKeys({ipcMain,dialog,clipboard,getWindow:()=>win,store,getConnections:()=>connections});
+  registerConnectionActions({ipcMain,dialog,shell,store,getWindow:()=>win,getSerial:()=>serial,
+    externalStarted:()=>{launchedExternal=true;}});
   sync=new SyncClient(store);
   sync.onRestored=state=>{
     if(win&&!win.isDestroyed()&&!win.webContents.isDestroyed())
@@ -140,7 +160,7 @@ app.whenReady().then(()=>{
   ipcMain.handle('sync:history',()=>sync.history());
   ipcMain.handle('sync:restore',(_event,revision)=>sync.restoreVersion(revision));
   ipcMain.handle('profiles:list',()=>store.list());
-  ipcMain.handle('profiles:save',(_event,record)=>store.saveHost(record));
+  ipcMain.handle('profiles:save',(_event,record)=>saveHostWithPort(store,serial,record));
   ipcMain.handle('credentials:save',(_event,record)=>store.saveCredential(record));
   ipcMain.handle('credentials:remove',(_event,id)=>{store.removeCredential(id);return true;});
   ipcMain.handle('credentials:password',(_event,id,password)=>{
@@ -176,7 +196,7 @@ app.whenReady().then(()=>{
     if(!args?.password){
       const host=store.config.Sessions.find(h=>h.Id===args?.id);
       const item=store.config.Credentials.find(c=>c.Id===host?.CredentialId);
-      if(item?.VaultItemId)args={...args,password:await sync.vaultPassword(item.VaultItemId)};
+      if(item?.VaultItemId&&!host.KeyId)args={...args,password:await sync.vaultPassword(item.VaultItemId)};
     }
     return connections.connect(args);
   });
@@ -185,18 +205,22 @@ app.whenReady().then(()=>{
     const host=store.config.Sessions.find(h=>h.Id===id);
     if(!host||host.Protocol!=='RDP')throw new Error('RDP profile was not found');
     await checkRdpReachability(host);
-    return launchRdp(host);
+    const result=await launchRdp(host);
+    launchedExternal=true;
+    return result;
   });
   ipcMain.handle('telnet:connect',(_event,args)=>telnet.connect(args));
-  ipcMain.handle('ssh:write',(_event,id,data)=>{
+  ipcMain.handle('ssh:write',(_event,id,data,paste)=>{
+    if(serial.sessions.has(id))return serial.write(id,data,paste===true);
     if(telnet.sessions.has(id))return telnet.write(id,data);
     return connections.write(id,data);
   });
   ipcMain.handle('ssh:resize',(_event,id,cols,rows)=>{
-    if(telnet.sessions.has(id))return;
+    if(telnet.sessions.has(id)||serial.sessions.has(id))return;
     return connections.resize(id,cols,rows);
   });
   ipcMain.handle('ssh:disconnect',(_event,id)=>{
+    if(serial.sessions.has(id))return serial.disconnect(id);
     if(telnet.sessions.has(id))return telnet.disconnect(id);
     return connections.disconnect(id);
   });
@@ -249,5 +273,5 @@ app.whenReady().then(()=>{
   createWindow();
   app.on('activate',()=>{if(BrowserWindow.getAllWindows().length===0)createWindow();});
 });
-app.on('before-quit',()=>sftpEditor.closeAll());
+app.on('will-quit',()=>sftpEditor.closeAll());
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});

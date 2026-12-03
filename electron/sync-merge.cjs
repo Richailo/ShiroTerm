@@ -20,7 +20,7 @@ function rowsMap(rows,label){
   }
   return result;
 }
-function mergeRecords(baseRows,localRows,remoteRows,label,conflicts){
+function mergeRecords(baseRows,localRows,remoteRows,label,conflicts,preference){
   const b=rowsMap(baseRows,label),l=rowsMap(localRows,label),r=rowsMap(remoteRows,label);
   const ids=new Set([...l.keys(),...r.keys(),...b.keys()]);
   const picked=new Map();
@@ -30,6 +30,7 @@ function mergeRecords(baseRows,localRows,remoteRows,label,conflicts){
     if(localChanged && remoteChanged && !equal(local,remote)){
       conflicts.push({section:label,id,
         name:String(local?.Name||remote?.Name||before?.Name||id).slice(0,128)});
+      if(preference==='local'&&local!==undefined)picked.set(id,copy(local));
     }else{
       const value=localChanged?local:remote;
       if(value!==undefined)picked.set(id,copy(value));
@@ -42,10 +43,23 @@ function mergeRecords(baseRows,localRows,remoteRows,label,conflicts){
   }
   return ordered;
 }
-function mergeProfiles(base,local,remote){
+function mergeProfiles(base,local,remote,preference){
   const conflicts=[],merged={imported:true};
   for(const section of SECTIONS)
-    merged[section]=mergeRecords(base[section],local[section],remote[section],section,conflicts);
+    merged[section]=mergeRecords(base[section],local[section],remote[section],section,conflicts,preference);
+  if([base,local,remote].some(profile=>profile.ConnectionPresets!==undefined))
+    merged.ConnectionPresets=mergeRecords(base.ConnectionPresets??[],local.ConnectionPresets??[],
+      remote.ConnectionPresets??[],'ConnectionPresets',conflicts,preference);
+  if([base,local,remote].some(profile=>profile.SshKeys!==undefined)){
+    merged.SshKeys=mergeRecords(base.SshKeys??[],local.SshKeys??[],remote.SshKeys??[],'SshKeys',conflicts,preference);
+    const ids=new Set(merged.SshKeys.map(key=>key.Id));
+    for(const host of merged.Sessions){
+      if(host.KeyId&&!ids.has(host.KeyId)){
+        conflicts.push({section:'Sessions',id:host.Id,name:host.Name||host.Id});
+        if(preference==='local')delete host.KeyId;
+      }
+    }
+  }
   const key='ThemePreferences';
   const localChanged=!equal(base[key],local[key]);
   const remoteChanged=!equal(base[key],remote[key]);

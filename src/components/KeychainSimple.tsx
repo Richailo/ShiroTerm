@@ -1,10 +1,12 @@
 import {useEffect,useState} from 'react';
 import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2,ExternalLink} from 'lucide-react';
-import type {Credential,VaultServerItem,VaultServerStatus} from '../types';
+import type {Credential,Host,Session,SshKey,VaultServerItem,VaultServerStatus} from '../types';
+import SshKeys from './SshKeys';
 const explain=(error:unknown)=>error instanceof Error?error.message:String(error);
-export default function KeychainSimple({items,onChange}:{
-  items:Credential[];onChange:()=>Promise<void>;
+export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
+  items:Credential[];keys:SshKey[];hosts:Host[];sessions:Session[];onChange:()=>Promise<void>;
 }){
+  const [tab,setTab]=useState<'credentials'|'ssh'>('credentials');
   const [selected,setSelected]=useState<Credential|null>(null);
   const [editingExisting,setEditingExisting]=useState(false);
   const [password,setPassword]=useState('');
@@ -113,9 +115,13 @@ export default function KeychainSimple({items,onChange}:{
     <header className="feature-header">
       <div><h2><KeyRound size={20}/> Keychain</h2>
       </div>
-      <button className="primary-button" onClick={create}><Plus size={16}/> Dodaj</button>
+      {tab==='credentials'&&<button className="primary-button" onClick={create}><Plus size={16}/> Dodaj</button>}
     </header>
-    <div className="keychain-workspace">
+    <div className="keychain-tabs" aria-label="Keychain sections">
+      <button className="secondary-button" aria-pressed={tab==='credentials'} onClick={()=>setTab('credentials')}>Poświadczenia</button>
+      <button className="secondary-button" aria-pressed={tab==='ssh'} onClick={()=>setTab('ssh')}>SSH Keys</button>
+    </div>
+    {tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
       <aside className="keychain-list">
         <div className="keychain-list-title">Poświadczenia <span>{items.length}</span></div>
         {items.map(item=><button key={item.Id} className={'keychain-entry '+
@@ -195,6 +201,6 @@ export default function KeychainSimple({items,onChange}:{
         {message&&<div className="save-success" role="status"><Check size={16}/>{message}</div>}
         {error&&<div className="inline-error" role="alert">{error}</div>}
       </div>
-    </div>
+    </div>}
   </div>;
 }

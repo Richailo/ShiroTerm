@@ -1,10 +1,12 @@
 {
   "name": "shiroterm-next",
-  "version": "0.2.2",
+  "version": "0.4.0",
   "private": true,
   "description": "Cross-platform SSH terminal and SFTP file manager for Windows and Linux",
   "main": "electron/main.cjs",
   "scripts": {
+    "native:build": "node tools/build-native.cjs",
+    "predev": "npm run native:build",
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron . --dev\"",
     "build": "tsc --noEmit && vite build",
     "test": "node --test --test-concurrency=1 tests/*.test.cjs",
@@ -13,6 +15,8 @@
     "package": "node tools/package.cjs",
     "package:linux": "npm run build && node tools/package.cjs linux x64",
     "archive": "node tools/archive.cjs",
+    "installer": "node tools/installer.cjs",
+    "lint": "node tools/check-source.cjs",
     "test:native": "node tests/electron-native-smoke.cjs",
     "test:packaged": "node tests/electron-native-smoke.cjs --packaged",
     "test:ui": "node tests/ui-smoke.cjs",
@@ -52,6 +56,6 @@
     "url": "https://github.com/Richailo/ShiroTerm/issues"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=24.7.0"
   }
 }

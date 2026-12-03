@@ -42,7 +42,8 @@ application port is accessible only inside the Compose network. Caddy needs the
 domain's DNS and firewall/NAT rules to reach this host. See the
 [Caddy HTTPS documentation](https://caddyserver.com/docs/automatic-https).
 
-Prebuilt image: `ghcr.io/richailo/shiroterm-server:0.1.0`.
+Configure `SHIROTERM_IMAGE` to match the verified server release you intend
+to deploy. The Compose default selects the initial 0.1.0 release.
 To build from the checked-out source instead:
 
 ```sh
@@ -66,11 +67,84 @@ local desktop use. Device authorization expires after 30 days by default, or
 immediately when revoked. The recovery passphrase is kept only on the desktop
 and is not remembered across desktop restarts.
 
-The server stores opaque AES-256-GCM envelopes produced by the existing desktop
-client. It cannot decrypt profile backups. SSH passwords, private keys and
-key passphrases are excluded by the desktop's profile exporter. Uploads use
-optimistic revision checks; concurrent writes cannot silently overwrite each
-other. Up to 100 versions are retained per vault by default.
+The server stores opaque AES-256-GCM envelopes. Desktop clients can include
+explicitly selected SSH keys and opt-in key passphrases in a private vault.
+The desktop encrypts the complete snapshot before upload. Uploads use
+optimistic revision checks and the server retains up to 100 versions per vault
+by default. Local key paths, local-only keys, and SSH account passwords stay
+on the desktop.
+
+Before enabling SSH key sync, update the Node server to 0.2.0 and each desktop
+that writes to the vault to 0.3.0. Older snapshots remain readable. Sync Server
+0.2.0 rejects a legacy snapshot that would replace a key-enabled vault. The
+four-field snapshot wire format remains compatible with servers that only
+validate the base64 field sizes. The older Python server's source and database
+layout are absent from this repository. Verify its snapshot and revision API
+on a staging copy before enabling key sync, and remove write access from old
+desktop builds until server-side downgrade protection has been verified.
+
+Serial and WinBox profiles require desktop 0.4.0 and Sync Server 0.3.0.
+Clients verify the server's sync protocol before uploading the new snapshot
+format. This rollout keeps the existing SQLite schema. Older snapshots remain
+readable. Once a vault uses the new format, older clients must upgrade before
+using that vault. Update the server before enabling the new connection sync.
+If you installed the host update service from 0.2.0, replace its scripts from
+the verified checkout first so it recognizes protocol 3.
+
+## Host-managed updates
+
+The browser console can request checks and request installation of the currently
+verified version. The browser service writes only a bounded request file. The
+host updater validates the Ed25519 signature, confirms the exact version again,
+verifies SHA-256, applies the change, records the outcome and checks the
+service protocol and version. The Docker backend pins the immutable image
+digest. It pauses public ingress, backs up the stopped server's data volume,
+then starts the replacement with the same volumes. A failed health check
+restores the previous image and data before public access resumes. Caddy's
+certificate storage remains in its existing volumes.
+
+Set up the initial update-capable Docker server from a reviewed checkout on a
+staging host first. Place the Compose directory at `/opt/shiroterm/server` or
+adjust the systemd unit and configuration consistently. Keep that directory
+and its Compose and environment files root-owned and non-writable by other
+users. Keep its existing credentials, volumes, project name and TLS config.
+
+As the host operator, install the updater scripts and trust key, create the
+mailbox and enable the timer. The example uses UID 1000 for the container's
+`node` user. Adjust the inbox ownership if the runtime UID is mapped.
+
+```sh
+sudo install -d -m 0755 /opt/shiroterm-updater/lib
+sudo install -m 0644 update-host.cjs /opt/shiroterm-updater/update-host.cjs
+sudo install -m 0644 lib/releases.cjs lib/update-archive.cjs /opt/shiroterm-updater/lib/
+sudo install -d -m 0755 /var/lib/shiroterm-updater /var/lib/shiroterm-updater/status
+sudo install -d -m 0700 /var/lib/shiroterm-updater/private
+sudo install -d -o 1000 -m 0700 /var/lib/shiroterm-updater/inbox
+sudo install -m 0600 deploy/updater.example.json /etc/shiroterm-updater.json
+sudo install -m 0644 /path/to/verified-release-public.pem /etc/shiroterm-update-public.pem
+sudo install -m 0644 deploy/shiroterm-updater.service deploy/shiroterm-updater.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now shiroterm-updater.timer
+```
+
+In the configured Compose directory use
+`docker compose -f compose.yml -f compose.updates.yml up -d` to attach the
+mailbox. Mount only the inbox and read-only status. Keep the Docker socket,
+trust key, private backup directory and host commands outside the container.
+Review host logs with `journalctl -u shiroterm-updater.service`. Keep private
+backups through the acceptance period and prune older backups according to
+your operational retention policy.
+
+For the Python/systemd backend the host runner also accepts
+`mode: "python-systemd"`, `installDir`, `dataDir`, `service`,
+`ingressService` and a loopback `healthUrl` ending in `/healthz`.
+Allow only the required paths in the systemd unit. This backend needs a
+separately built, signed `linux-systemd-python` release archive, a Python
+service that performs its database migration at startup, and a health
+response containing `status`, `version` and `syncProtocol`. The current
+release workflow publishes Node/Docker assets. Validate Python database and
+service migration against the exact existing source and a private copy of
+production data before enabling the Python adapter.
 
 ## Accounts and devices
 

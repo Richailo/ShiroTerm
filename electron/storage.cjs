@@ -3,20 +3,23 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {secureStorageAvailable}=require('./secure-storage.cjs');
+const sshKeys=require('./ssh-keys.cjs');
+const {connectionFields,BUILTIN_PRESETS,normalizeConnectionSettings,normalizePreset}=require('./connection-profiles.cjs');
 
 const isValidPort = value => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 65535;
 const text = (value, max = 2048) => String(value ?? '').slice(0, max);
 function normalizeHost(raw) {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid host record');
-  const Host = text(raw.Host ?? raw.host, 253).trim();
-  if (!Host || !/^[\x21-\x7e]+$/.test(Host)) throw new Error('Host address is required');
   const protocol = text(raw.Protocol ?? raw.protocol ?? 'SSH', 16).toUpperCase();
+  const Host = text(raw.Host ?? raw.host, 253).trim();
+  if ((!Host&&protocol!=='SERIAL')||(Host&&!/^[\x21-\x7e]+$/.test(Host)))
+    throw new Error('Host address is required');
   return {
     Id: text(raw.Id ?? raw.id ?? crypto.randomUUID(), 100) || crypto.randomUUID(),
-    Name: text(raw.Name ?? raw.name ?? Host, 128).trim() || Host,
-    Host, Protocol: ['SSH','SFTP','RDP','TELNET'].includes(protocol) ? protocol : 'SSH',
+    Name: text(raw.Name ?? raw.name ?? Host, 128).trim() || Host || 'Serial Console',
+    Host, Protocol: ['SSH','SFTP','RDP','TELNET','SERIAL','WINBOX'].includes(protocol) ? protocol : 'SSH',
     Port: isValidPort(raw.Port ?? raw.port) ? Number(raw.Port ?? raw.port) :
-      protocol==='RDP'?3389:protocol==='TELNET'?23:22,
+      protocol==='RDP'?3389:protocol==='TELNET'?23:protocol==='WINBOX'?8291:22,
     User: text(raw.User ?? raw.user ?? '', 128),
     CredentialId: text(raw.CredentialId ?? raw.credentialId ?? '', 100),
     FolderId: text(raw.FolderId ?? raw.folderId ?? '', 100),
@@ -24,6 +27,7 @@ function normalizeHost(raw) {
     Notes: text(raw.Notes ?? raw.notes ?? '', 4096),
     Favorite: !!(raw.Favorite ?? raw.favorite),
     KeyFile: text(raw.KeyFile ?? raw.keyFile ?? '', 1024),
+    ...(sshKeys.uuid.test(raw.KeyId||'')?{KeyId:raw.KeyId}:{}),
     JumpHost: text(raw.JumpHost ?? raw.jumpHost ?? '', 253),
     AutoReconnect: !!(raw.AutoReconnect ?? raw.autoReconnect),
     DetectedPlatform:text(raw.DetectedPlatform||'',24),
@@ -31,7 +35,8 @@ function normalizeHost(raw) {
     DetectedVersion:text(raw.DetectedVersion||'',95),
     DetectedAt:text(raw.DetectedAt||'',40),
     PlatformOverride:text(raw.PlatformOverride||'',24),
-    SshKeepAliveSeconds: Math.max(5,Math.min(300,Number(raw.SshKeepAliveSeconds)||30))
+    SshKeepAliveSeconds: Math.max(5,Math.min(300,Number(raw.SshKeepAliveSeconds)||30)),
+    ...connectionFields(raw,protocol)
   };
 }
 function normalizeFolders(rows) {
@@ -124,19 +129,153 @@ class Store {
   }
   list() {
     const result=JSON.parse(JSON.stringify(this.config));
+    result.SshKeys=(result.SshKeys||[]).map(sshKeys.metadata);
+    delete result.KeySyncScope;
     result.Credentials=result.Credentials.map(c=>({...c,
       HasStoredPassword:!!this.secrets['credential:'+c.Id]}));
     result.Sessions=result.Sessions.map(h=>({...h,
       HasStoredPassword:!!this.secrets[h.Id]}));
     return result;
   }
-  replaceSynced(data) {
-    const synced=importLegacyJson(data);
-    const keyPaths=new Map(this.config.Sessions.map(h=>[h.Id,h.KeyFile||'']));
-    synced.Sessions=synced.Sessions.map(h=>({...h,KeyFile:keyPaths.get(h.Id)||''}));
-    this.config=synced;
-    atomicWrite(this.configFile,this.config);
+  commitConfig(next) {
+    atomicWrite(this.configFile,next);
+    this.config=next;
+  }
+  bindKeySyncScope(scope) {
+    if(this.config.KeySyncScope===scope)return;
+    if(this.config.KeySyncScope)
+      throw Error('This local SSH key vault is linked to a different Sync Server account.');
+    this.commitConfig({...this.config,KeySyncScope:scope});
+  }
+  snapshotSshKeys() {
+    return (this.config.SshKeys||[]).filter(row=>row.Synced)
+      .map(row=>sshKeys.snapshotRecord(this.safeStorage,row));
+  }
+  prepareSynced(data,scope) {
+    const synced=importLegacyJson({...data,Sessions:Array.isArray(data.Sessions)?
+      data.Sessions.map(row=>row&&({...row,SerialPort:'',SerialIdentity:'',WinBoxPath:''})):[]});
+    if(data.ConnectionPresets!==undefined){
+      const rows=data.ConnectionPresets;
+      if(!Array.isArray(rows)||rows.length>300||new Set(rows.map(row=>row?.Id)).size!==rows.length)
+        throw Error('Invalid synchronized serial presets.');
+      synced.ConnectionPresets=rows.map(normalizePreset);
+    }else if(this.config.ConnectionPresets)synced.ConnectionPresets=this.config.ConnectionPresets;
+    const oldKeys=new Map((this.config.SshKeys||[]).map(row=>[row.Id,row]));
+    const localKeys=new Map([...oldKeys].filter(([,row])=>!row.Synced));
+    const remoteKeys=new Map();
+    if(data.SshKeys!==undefined){
+      if(!Array.isArray(data.SshKeys)||data.SshKeys.length>1000)
+        throw Error('Invalid SSH key collection in the synchronized vault.');
+      for(const row of data.SshKeys){
+        if(!row||remoteKeys.has(row.Id)||localKeys.has(row.Id))
+          throw Error('An SSH key ID conflicts with a key on this device.');
+        remoteKeys.set(row.Id,sshKeys.fromSnapshot(this.safeStorage,row,oldKeys.get(row.Id)));
+      }
+    }else{
+      // Older snapshots never managed keys. A download must keep newly prepared keys.
+      for(const [id,row] of oldKeys)if(row.Synced)remoteKeys.set(id,row);
+    }
+    const previousHosts=new Map(this.config.Sessions.map(host=>[host.Id,host]));
+    synced.Sessions=synced.Sessions.map(host=>{
+      const previous=previousHosts.get(host.Id);
+      if(data.ConnectionPresets===undefined){
+        if(['SERIAL','WINBOX'].includes(previous?.Protocol))return previous;
+        if(previous?.DeviceId)host.DeviceId=previous.DeviceId;
+        if(previous?.WebFig){host.WebFig=previous.WebFig;host.WebFigPort=previous.WebFigPort;}
+      }
+      if(host.KeyId&&data.SshKeys!==undefined&&!remoteKeys.has(host.KeyId))
+        throw Error('A synchronized host points to an unavailable SSH key.');
+      if(!remoteKeys.has(host.KeyId))delete host.KeyId;
+      if(!host.KeyId&&(localKeys.has(previous?.KeyId)||
+         (data.SshKeys===undefined&&remoteKeys.has(previous?.KeyId))))host.KeyId=previous.KeyId;
+      if(host.Protocol==='SERIAL'){
+        host.SerialPort=previous?.SerialPort||'';
+        host.SerialIdentity=previous?.SerialIdentity||'';
+      }
+      if(host.Protocol==='WINBOX')host.WinBoxPath=previous?.WinBoxPath||'';
+      return {...host,KeyFile:previous?.KeyFile||''};
+    });
+    if(data.ConnectionPresets===undefined){
+      const ids=new Set(synced.Sessions.map(host=>host.Id));
+      for(const host of this.config.Sessions){
+        if(!ids.has(host.Id)&&(host.Protocol==='SERIAL'||host.Protocol==='WINBOX'))
+          synced.Sessions.push(host);
+      }
+    }
+    synced.SshKeys=[...localKeys.values(),...remoteKeys.values()];
+    if(scope||this.config.KeySyncScope)synced.KeySyncScope=scope||this.config.KeySyncScope;
+    return synced;
+  }
+  replaceSynced(data,scope) {
+    this.commitConfig(this.prepareSynced(data,scope));
     return this.list();
+  }
+  sshKey(id) {
+    const row=(this.config.SshKeys||[]).find(item=>item.Id===id);
+    if(!row)throw Error('The selected SSH private key is unavailable in this vault.');
+    return row;
+  }
+  putSshKey(row) {
+    const keys=this.config.SshKeys||[];
+    if(!keys.some(key=>key.Id===row.Id)&&keys.length>=1000)
+      throw Error('The vault contains the maximum number of SSH keys.');
+    const next=keys.some(key=>key.Id===row.Id)?
+      keys.map(key=>key.Id===row.Id?row:key):[...keys,row];
+    this.commitConfig({...this.config,SshKeys:next});
+    return sshKeys.metadata(row);
+  }
+  removeSshKey(id) {
+    this.sshKey(id);
+    const Sessions=this.config.Sessions.map(host=>{
+      if(host.KeyId!==id)return host;
+      const {KeyId,...rest}=host;
+      return rest;
+    });
+    this.commitConfig({...this.config,Sessions,
+      SshKeys:this.config.SshKeys.filter(row=>row.Id!==id)});
+  }
+  assignSshKey(id,hosts) {
+    this.sshKey(id);
+    if(!Array.isArray(hosts)||hosts.length>10000||!hosts.every(host=>typeof host==='string'))
+      throw Error('Invalid host selection.');
+    const ids=new Set(hosts);
+    const Sessions=this.config.Sessions.map(host=>{
+      if(!['SSH','SFTP'].includes(host.Protocol))return host;
+      if(ids.has(host.Id))return {...host,KeyId:id};
+      if(host.KeyId!==id)return host;
+      const {KeyId,...rest}=host;
+      return rest;
+    });
+    this.commitConfig({...this.config,Sessions});
+  }
+  sshKeyAuthentication(id,passphrase) {
+    return sshKeys.authentication(this.safeStorage,this.sshKey(id),passphrase);
+  }
+  connectionSettings(){
+    return normalizeConnectionSettings(safeRead(path.join(this.dir,'connection-settings.json'))||{});
+  }
+  saveConnectionSettings(value){
+    const settings=normalizeConnectionSettings(value);
+    atomicWrite(path.join(this.dir,'connection-settings.json'),settings);
+    return settings;
+  }
+  connectionPresets(){
+    const entries=new Map(BUILTIN_PRESETS.map(row=>[row.Id,row]));
+    for(const row of this.config.ConnectionPresets||[])entries.set(row.Id,row);
+    return [...entries.values()];
+  }
+  saveConnectionPreset(value){
+    const preset=normalizePreset(value);
+    const rows=(this.config.ConnectionPresets||[]).filter(row=>row.Id!==preset.Id);
+    if(rows.length>=300)throw Error('The vault contains the maximum number of serial presets.');
+    this.commitConfig({...this.config,ConnectionPresets:[...rows,preset]});
+    return preset;
+  }
+  removeConnectionPreset(id){
+    const rows=this.config.ConnectionPresets||[];
+    if(rows.some(row=>row.Id===id))
+      this.commitConfig({...this.config,ConnectionPresets:rows.filter(row=>row.Id!==id)});
+    return this.connectionPresets();
   }
   saveCredential(raw) {
     const item=normalizeCredential(raw);
@@ -171,9 +310,12 @@ class Store {
   saveHost(raw) {
     const item=normalizeHost(raw);
     const i=this.config.Sessions.findIndex(x=>x.Id===item.Id);
-    if(i>=0)this.config.Sessions[i]=item;
-    else this.config.Sessions.push(item);
-    atomicWrite(this.configFile,this.config);
+    if(item.KeyId&&!['SSH','SFTP'].includes(item.Protocol))delete item.KeyId;
+    if(item.KeyId&&this.config.Sessions[i]?.KeyId!==item.KeyId)this.sshKey(item.KeyId);
+    const Sessions=[...this.config.Sessions];
+    if(i>=0)Sessions[i]=item;
+    else Sessions.push(item);
+    this.commitConfig({...this.config,Sessions});
     return item;
   }
   saveHostDetection(id,result){

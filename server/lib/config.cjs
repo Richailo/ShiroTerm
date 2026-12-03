@@ -25,6 +25,8 @@ function configFromEnv(env=process.env){
     vaultUrl:env.VAULTWARDEN_URL?origin(env.VAULTWARDEN_URL):'',
     vaultMinutes:number(env,'VAULT_UNLOCK_MINUTES',60,5,1440),
     bwPath:env.BW_PATH||'/usr/local/bin/bw',
+    updateInbox:env.SHIROTERM_UPDATE_INBOX||'',
+    updateStatus:env.SHIROTERM_UPDATE_STATUS||'',
     maxBody:1900000
   };
 }
