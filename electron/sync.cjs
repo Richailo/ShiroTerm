@@ -718,7 +718,8 @@ class SyncClient {
         throw Error('Local profiles changed during sync. Retrying on next check.');
       const remoteNeedsWrite=!remote.blob||!equal(merged,theirs);
       const localNeedsApply=!equal(merged,local);
-      let prepared=localNeedsApply?this.prepareLocal(merged):null;
+      // Validate before writing; prepare again at commit time to keep device-only settings.
+      if(localNeedsApply)this.prepareLocal(merged);
       let revision=remote.revision;
       if(remoteNeedsWrite){
         await this.requireConnectionProtocol(merged);
@@ -742,9 +743,8 @@ class SyncClient {
             this.lastConflictRevision=revision;
             return {...this.status(),changedLocal:false};
           }
-          prepared=this.prepareLocal(rebased.merged);
-          this.applyLocal(rebased.merged,prepared);
-        }else this.applyLocal(merged,prepared);
+          this.applyLocal(rebased.merged,this.prepareLocal(rebased.merged));
+        }else this.applyLocal(merged,this.prepareLocal(merged));
         changedLocal=true;
       }
       this.store.bindKeySyncScope?.(scope);
@@ -786,7 +786,8 @@ class SyncClient {
       }
       if(!sameAccount())return this.status();
       if(this.autoEnabled&&Date.now()>=(this.retryAt||0))
-        active=await this.autoTick(themePreferences);
+        active=await this.autoTick(this.vaultId==='personal'?themePreferences:(this.baseline?.ThemePreferences??null));
+      if(this.vaultId!=='personal')active.themePreferences=null;
       if(!sameAccount())return this.status();
       if(!this.store?.forkVault||this.manualBusy)return active;
       if(!this.authorizedVaults||Date.now()-(this.vaultListAt||0)>60000){
@@ -847,14 +848,14 @@ class SyncClient {
     if(!equal(local,this.snapshot(themePreferences)))throw Error('Local profiles changed. Review conflicts again.');
     this.store.bindKeySyncScope?.(this.keyScope);
     const changed=!equal(payload,local);
-    const prepared=changed?this.prepareLocal(payload):null;
+    if(changed)this.prepareLocal(payload);
     const saved=equal(payload,theirs)?{revision:remote.revision}:
       await this.request('PUT',this.snapshotPath,{expected_revision:remote.revision,blob:this.encrypt(payload)});
     checkContext();
     if(changed){
       if(!equal(local,this.snapshot(themePreferences)))
         throw Error('Local profiles changed during sync. Reconciliation will retry.');
-      this.applyLocal(payload,prepared);
+      this.applyLocal(payload,this.prepareLocal(payload));
     }
     this.baseline=payload;this.baselineInvalid=false;this.revision=saved.revision;this.remoteExists=true;
     this.autoConflicts=[];this.autoError='';this.autoState='idle';
