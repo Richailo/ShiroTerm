@@ -82,10 +82,12 @@ test('unchanged remote and local does not cause redundant encryption upload',asy
   const r=await f.client.autoTick();
   assert.equal(r.autoState,'idle');assert.equal(f.writes,0);assert.equal(f.replaces,0);
 });
-test('auto-sync cannot be enabled before a deliberate baseline',()=>{
+test('auto-sync can initialize without a manual upload, but never with an invalid cached baseline',()=>{
   const c=new SyncClient({});
   c.token='fake';c.passphrase='phrase';
-  assert.throws(()=>c.setAuto(true),/First download or upload/);
+  assert.equal(c.setAuto(true).autoEnabled,true);
+  c.baselineInvalid=true;
+  assert.throws(()=>c.setAuto(true),/unverified/);
 });
 test('stale conflict resolution never overwrites newer server data',async()=>{
   const f=fixture();
@@ -142,4 +144,95 @@ test('historical restore rejects malformed or unauthenticated data before any wr
     return {revision:5,blob:historyBlob};
   };
   await assert.rejects(client.restoreVersion(1),/Cannot decrypt/);
+});
+
+test('first unlock safely combines disjoint populated copies without inferring deletions',async()=>{
+  const f=fixture();
+  f.client.baseline=null;f.client.autoEnabled=false;f.client.passphrase='';
+  f.local={...data(),Sessions:[{Id:'local-only',Name:'Local'}]};
+  f.remote={...data(),Sessions:[{Id:'remote-only',Name:'Remote'}]};
+  // The fake server encrypts using the client phrase when called.
+  const unlocked=await f.client.unlockProfiles('test-passphrase-for-encryption');
+  assert.equal(unlocked.autoEnabled,true);
+  const outcome=await f.client.autoTick();
+  assert.equal(outcome.autoState,'idle');
+  assert.deepEqual(f.local.Sessions.map(s=>s.Id).sort(),['local-only','remote-only']);
+  assert.deepEqual(f.remote.Sessions.map(s=>s.Id).sort(),['local-only','remote-only']);
+});
+test('first sync refuses different records with the same identifier',async()=>{
+  const f=fixture();
+  f.client.baseline=null;
+  f.local.Sessions[0].Name='local';
+  f.remote.Sessions[0].Name='remote';
+  const outcome=await f.client.autoTick();
+  assert.equal(outcome.autoState,'conflict');
+  assert.equal(f.writes,0);assert.equal(f.replaces,0);
+});
+test('empty remote initializes with a single revision-checked upload',async()=>{
+  const f=fixture();
+  f.client.baseline=null;f.client.revision=0;f.client.remoteExists=false;
+  let writes=0;
+  f.client.request=async(method,uri,payload)=>{
+    if(method==='GET')return {revision:0,blob:null};
+    assert.equal(payload.expected_revision,0);
+    assert.deepEqual(f.client.decrypt(payload.blob).Sessions,data().Sessions);
+    writes++;return {revision:1};
+  };
+  assert.equal((await f.client.autoTick()).autoState,'idle');
+  assert.equal(writes,1);assert.equal(f.client.revision,1);
+});
+test('concurrent CAS writes reconcile after a 409 without dropping either device edit',async()=>{
+  const a=fixture(),b=fixture();
+  let remote=data(),revision=1,writes=0,arrivals=0,release;
+  const barrier=new Promise(resolve=>{release=resolve;});
+  for(const f of [a,b])f.client.request=async(method,route,body)=>{
+    if(method==='GET')return {revision,blob:f.client.encrypt(remote)};
+    if(++arrivals<=2){if(arrivals===2)release();await barrier;}
+    if(body.expected_revision!==revision)throw Object.assign(Error('Conflict'),{status:409});
+    remote=f.client.decrypt(body.blob);writes++;return {revision:++revision};
+  };
+  a.local.Sessions[0].Name='Device A';
+  b.local.Sessions[1].Name='Device B';
+  const results=await Promise.all([a.client.autoTick(),b.client.autoTick()]);
+  assert.equal(results.filter(x=>x.autoState==='retrying').length,1);
+  assert.equal(writes,1);
+  const loser=results[0].autoState==='retrying'?a:b;
+  assert.equal((await loser.client.autoTick()).autoState,'idle');
+  assert.deepEqual(remote.Sessions.map(s=>s.Name),['Device A','Device B']);
+  assert.equal(writes,2);
+});
+test('choosing server for conflicts retains unrelated local changes',async()=>{
+  const f=fixture();
+  f.local.Sessions[0].Name='local conflict';
+  f.remote.Sessions[0].Name='remote conflict';
+  f.local.Sessions[1].Name='local independent change';
+  assert.equal((await f.client.autoTick()).autoState,'conflict');
+  await f.client.resolveKeepRemote();
+  assert.deepEqual(f.remote.Sessions.map(s=>s.Name),['remote conflict','local independent change']);
+  assert.deepEqual(f.local.Sessions,f.remote.Sessions);
+});
+test('edits made during a network write are rebased onto the acknowledged merge',async()=>{
+  const f=fixture();
+  f.local.Sessions[0].Name='before write';
+  f.remote.Folders.push({Id:'remote-folder',Name:'Remote',ParentId:''});
+  const send=f.client.request;
+  f.client.request=async(method,...args)=>{
+    if(method==='PUT')f.local.Sessions[0].Name='during write';
+    return send(method,...args);
+  };
+  assert.equal((await f.client.autoTick()).autoState,'idle');
+  assert.equal(f.local.Sessions[0].Name,'during write');
+  assert.equal(f.local.Folders[0].Id,'remote-folder');
+  assert.equal(f.client.baseline.Sessions[0].Name,'before write');
+  f.client.request=send;
+  assert.equal((await f.client.autoTick()).autoState,'idle');
+  assert.equal(f.remote.Sessions[0].Name,'during write');
+});
+test('no local or remote upload happens when an established server snapshot vanishes',async()=>{
+  const f=fixture();
+  f.client.request=async(method)=>{
+    assert.equal(method,'GET');return {revision:0,blob:null};
+  };
+  assert.equal((await f.client.autoTick()).autoState,'error');
+  assert.equal(f.replaces,0);
 });
