@@ -249,4 +249,6 @@ any mismatch. Use tags `v0.3.0`, `v0.4.0-beta.1` or
 `v0.4.0-nightly.20261203`, matching the version in the desktop
 `package.json` and lockfile. macOS releases also require the Developer ID
 signing identity and CI certificate secrets defined in the build workflow.
+See [macOS release signing](docs/macos-signing.md) for the notarization credentials
+and verification steps.
 Upgrade testing should precede signed tag publication.
