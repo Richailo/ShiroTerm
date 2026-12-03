@@ -5,6 +5,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      ed25519_only:
+        description: 'Publish an Ed25519-authenticated release without OS publisher certificates'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -26,7 +31,7 @@ jobs:
         shell: bash
         env:
           UPDATE_PUBLIC_KEY: ${{ vars.SHIROTERM_UPDATE_PUBLIC_KEY }}
-          TAG_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          TAG_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.ed25519_only == true }}
         run: |
           if [ -n "$UPDATE_PUBLIC_KEY" ]; then
             printf '%s\n' "$UPDATE_PUBLIC_KEY" > electron/update-public.pem
@@ -210,7 +215,7 @@ jobs:
             release/ShiroTerm-*-win32-x64-setup.exe
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && needs.build.result == 'success' && ((startsWith(github.ref, 'refs/tags/v') && needs.windows-sign.result == 'success') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.ed25519_only == true && needs.windows-sign.result == 'skipped'))
     needs: [build, windows-sign]
     runs-on: ubuntu-22.04
     permissions:
@@ -229,10 +234,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          ED25519_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.ed25519_only == true }}
           SHIROTERM_UPDATE_PUBLIC_KEY: ${{ vars.SHIROTERM_UPDATE_PUBLIC_KEY }}
           SHIROTERM_RELEASE_SIGNING_KEY: ${{ secrets.SHIROTERM_RELEASE_SIGNING_KEY }}
         run: |
+          set -euo pipefail
+          if [[ "$ED25519_ONLY" == true ]]; then
+            export RELEASE_TAG="v$(node -p "require('./package.json').version")"
+            if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Release already exists; refusing to replace it" >&2; exit 1
+            fi
+            printf '\n**Publisher certificates:** This release is authenticated by the pinned ShiroTerm Ed25519 key. Windows and macOS packages do not carry a trusted OS publisher certificate; SmartScreen and Gatekeeper warnings may occur. macOS retains its additional bundle-signature check; Debian upgrades remain manual.\n' >> RELEASE_NOTES.md
+          fi
           node tools/sign-release.cjs desktop release
+          if [[ "$ED25519_ONLY" == true ]]; then
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha' 2>/dev/null || true)
+            if [[ -z "$actual" ]]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" >/dev/null
+            elif [[ "$actual" != "$GITHUB_SHA" ]]; then
+              echo "Existing tag points to a different commit" >&2; exit 1
+            fi
+          fi
           cd release
           sha256sum *.zip *.tar.gz *-setup.exe *.deb *.dmg > SHA256SUMS.txt
           flags=()
