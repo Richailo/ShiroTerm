@@ -127,6 +127,13 @@ class Store {
     this.activeVaultId=id;
     return this.list();
   }
+  forkVault(id) {
+    if(id===this.activeVaultId)throw Error('Use the active store for the selected vault.');
+    const fork=Object.create(Store.prototype);
+    Object.assign(fork,this);
+    fork.activateVault(id);
+    return fork;
+  }
   list() {
     const result=JSON.parse(JSON.stringify(this.config));
     result.SshKeys=(result.SshKeys||[]).map(sshKeys.metadata);
