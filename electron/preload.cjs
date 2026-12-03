@@ -71,6 +71,7 @@ contextBridge.exposeInMainWorld('shiro',{
   syncDownload:()=>invoke('sync:download'),
   syncAutoSet:enabled=>invoke('sync:auto-set',enabled),
   syncAutoTick:themes=>invoke('sync:auto-tick',themes),
+  syncResolveRemote:themes=>invoke('sync:resolve-remote',themes),
   syncResolveLocal:themes=>invoke('sync:resolve-local',themes),
   syncHistory:()=>invoke('sync:history'),
   syncRestoreVersion:revision=>invoke('sync:restore',revision),
