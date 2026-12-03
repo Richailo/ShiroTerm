@@ -23,7 +23,7 @@ function serverOrigin(value) {
 const {mergeProfiles,equal}=require('./sync-merge.cjs');
 const emptyProfile=()=>({Sessions:[],Folders:[],Credentials:[],Macros:[],ThemePreferences:null,imported:true});
 const validProfile=data=>data&&['Sessions','Folders','Credentials','Macros'].every(k=>Array.isArray(data[k]));
-const vaultStateFields=['passphrase','baseline','autoEnabled','autoPaused','autoState','autoError','autoConflicts','lastAutoSync','lastConflictRevision','revision','remoteExists','retryAt','retryCount'];
+const vaultStateFields=['passphrase','baseline','autoEnabled','autoPaused','autoState','autoError','autoConflicts','lastAutoSync','lastConflictRevision','revision','remoteExists','retryAt','retryCount','baselineInvalid'];
 class SyncClient {
   constructor(store) {
     this.store=store;
@@ -41,7 +41,7 @@ class SyncClient {
     this.remoteExists=false;
     this.baseline=null;
     this.autoEnabled=false;
-    this.autoPaused=false;
+    this.autoPaused=false;this.baselineInvalid=false;
     this.retryAt=0;this.retryCount=0;
     this.vaultStates=new Map();
     this.sweepBusy=false;this.manualBusy=false;this.sweepCursor=0;
@@ -86,7 +86,7 @@ class SyncClient {
     this.clearSessionFile();
     this.clearRememberedUnlocks();
     this.vaultStates.clear();this.authorizedVaults=null;this.vaultListAt=0;
-    this.autoPaused=false;this.retryAt=0;this.retryCount=0;
+    this.autoPaused=false;this.baselineInvalid=false;this.retryAt=0;this.retryCount=0;
     this.token='';this.sessionExpires=0;this.passphrase='';this.user='';this.revision=null;
     this.remoteExists=false;this.baseline=null;this.autoEnabled=false;
     this.autoBusy=false;this.autoState='off';this.autoError='';
@@ -170,7 +170,7 @@ class SyncClient {
   }
   saveBaseline(){
     const file=this.baselineFile;
-    if(!file||!this.passphrase)return;
+    if(!file||!this.passphrase||this.baselineInvalid||(!this.baseline&&!this.autoPaused))return;
     const temp=file+'.'+crypto.randomUUID()+'.tmp';
     try{
       fs.writeFileSync(temp,JSON.stringify({blob:this.baseline?this.encrypt(this.baseline):null,
@@ -220,7 +220,7 @@ class SyncClient {
     return true;
   }
   async restoreSession(){
-    if(this.token||this.pairing||!this.sessionFile||
+    if(this.manualBusy||this.token||this.pairing||!this.sessionFile||
        !secureStorageAvailable(this.store?.safeStorage))return false;
     if(this.restoreBusy)return this.restoreBusy;
     const epoch=this.restoreEpoch;
@@ -276,7 +276,7 @@ class SyncClient {
         }else{
           this.revision=remote.revision;this.remoteExists=!!remote.blob;
         }
-        this.baseline=null;this.autoEnabled=false;this.passphrase='';
+        this.baseline=null;this.baselineInvalid=false;this.autoPaused=false;this.autoEnabled=false;this.passphrase='';
         this.restoringSession=false;
         try{
           if(selected!==session.vaultId)this.saveSession();
@@ -424,11 +424,11 @@ class SyncClient {
         if(!['Sessions','Folders','Credentials','Macros'].every(k=>Array.isArray(data[k])))
           throw Error('Remote profile data is invalid');
       }
-      this.baseline=null;this.autoPaused=false;this.autoEnabled=true;
+      this.baseline=null;this.baselineInvalid=false;this.autoPaused=false;this.autoEnabled=true;
       this.autoState='idle';this.autoError='';this.autoConflicts=[];
       this.retryAt=0;this.retryCount=0;
       try{this.loadBaseline();}
-      catch{this.autoEnabled=false;this.autoPaused=true;this.autoState='error';
+      catch{this.baselineInvalid=true;this.autoEnabled=false;this.autoPaused=true;this.autoState='error';
         this.autoError='The saved synchronization baseline cannot be verified. Review both copies before enabling automatic sync.';}
       this.revision=remote.revision;this.remoteExists=!!remote.blob;
       if(typeof remember==='boolean'){
@@ -492,7 +492,7 @@ class SyncClient {
     this.store.activateVault(id);
     this.vaultId=id;this.vaultName=next.name;
     this.revision=remote.revision;this.remoteExists=!!remote.blob;
-    this.passphrase='';this.baseline=null;this.autoEnabled=false;this.autoPaused=false;
+    this.passphrase='';this.baseline=null;this.autoEnabled=false;this.autoPaused=false;this.baselineInvalid=false;
     this.autoBusy=false;this.autoState='off';this.autoError='';
     this.autoConflicts=[];this.lastAutoSync=0;this.retryAt=0;this.retryCount=0;
     const saved=this.vaultStates.get(id);
@@ -518,7 +518,7 @@ class SyncClient {
     this.requireEncryption();
     if(this.autoBusy)throw Error('Wait until automatic sync finishes.');
     if(!Number.isSafeInteger(revision)||revision<1)throw Error('Invalid snapshot revision');
-    this.autoEnabled=false;this.autoState='off';
+    this.autoEnabled=false;this.autoPaused=true;this.autoState='off';
     const checkContext=this.captureContext();
     const previous=await this.request('GET',this.historyPath+'/'+revision);
     checkContext();
@@ -540,7 +540,7 @@ class SyncClient {
       expected_revision:remote.revision,blob:profileSchema(data)>1?this.encrypt(data):previous.blob});
     checkContext();
     this.applyLocal(data,prepared?this.prepareLocal(data):null);
-    this.baseline=data;this.revision=saved.revision;this.remoteExists=true;
+    this.baseline=data;this.baselineInvalid=false;this.revision=saved.revision;this.remoteExists=true;
     this.autoConflicts=[];this.autoError='';
     this.saveBaseline();
     return {...this.status(),themePreferences:data.ThemePreferences||null};
@@ -641,7 +641,7 @@ class SyncClient {
       expected_revision:this.revision,blob:this.encrypt(payload)});
     checkContext();
     this.revision=response.revision;this.remoteExists=true;
-    this.baseline=payload;this.autoConflicts=[];this.autoError='';
+    this.baseline=payload;this.baselineInvalid=false;this.autoEnabled=!this.autoPaused;this.autoConflicts=[];this.autoError='';
     this.autoState=this.autoEnabled?'idle':'off';
     this.saveBaseline();
     return this.status();
@@ -662,14 +662,14 @@ class SyncClient {
       throw Error('Invalid synced profile data');
     this.applyLocal(data,this.prepareLocal(data));
     this.revision=remote.revision;this.remoteExists=true;
-    this.baseline=data;this.autoConflicts=[];this.autoError='';
+    this.baseline=data;this.baselineInvalid=false;this.autoEnabled=!this.autoPaused;this.autoConflicts=[];this.autoError='';
     this.autoState=this.autoEnabled?'idle':'off';
     this.saveBaseline();
     return {...this.status(),themePreferences:data.ThemePreferences||null};
   }
   setAuto(enabled){
     this.requireEncryption();
-    if(enabled&&!this.baseline&&this.autoState==='error'&&this.autoPaused)
+    if(enabled&&this.baselineInvalid)
       throw Error('Review the unverified local and remote copies before resuming synchronization.');
     if(this.autoBusy)throw Error('Synchronization is currently running.');
     this.autoEnabled=enabled===true;this.autoPaused=!this.autoEnabled;
@@ -770,8 +770,8 @@ class SyncClient {
     if(this.manualBusy||this.sweepBusy||this.restoringSession||!this.token)
       return {...this.status(),changedLocal:false};
     this.sweepBusy=true;
-    const token=this.token,endpoint=this.endpoint,user=this.user;
-    const sameAccount=()=>this.token===token&&this.endpoint===endpoint&&this.user===user;
+    const token=this.token,endpoint=this.endpoint,user=this.user,epoch=this.restoreEpoch;
+    const sameAccount=()=>this.token===token&&this.endpoint===endpoint&&this.user===user&&this.restoreEpoch===epoch;
     let active={...this.status(),changedLocal:false};
     try{
       const remembered=this.rememberedUnlocks();
@@ -796,7 +796,7 @@ class SyncClient {
       // One inactive vault per sweep, with an independent retry budget.
       const v=candidates[this.sweepCursor++%candidates.length];
       const parked=this.vaultStates.get(v.id);
-      if(parked&&(!parked.autoEnabled||Date.now()<(parked.retryAt||0)))return active;
+      if(parked&&(Date.now()<(parked.retryAt||0)||(parked.passphrase&&!parked.autoEnabled)))return active;
       const worker=new SyncClient(this.store.forkVault(v.id));
       Object.assign(worker,{token,endpoint,user,vaultId:v.id,vaultName:v.name});
       worker.request=async(...args)=>{
@@ -808,7 +808,7 @@ class SyncClient {
       // The parent owns session revocation and remembered unlocks.
       worker.logout=()=>{worker.token='';worker.passphrase='';return worker.status();};
       try{
-        if(parked)worker.applyVaultState(parked);
+        if(parked?.passphrase)worker.applyVaultState(parked);
         else await worker.unlockProfiles(remembered[v.id]);
         if(sameAccount()&&worker.autoEnabled)
           await worker.autoTick(worker.baseline?.ThemePreferences??null);
@@ -845,7 +845,7 @@ class SyncClient {
         throw Error('Local profiles changed during sync. Reconciliation will retry.');
       this.applyLocal(payload,prepared);
     }
-    this.baseline=payload;this.revision=saved.revision;this.remoteExists=true;
+    this.baseline=payload;this.baselineInvalid=false;this.revision=saved.revision;this.remoteExists=true;
     this.autoConflicts=[];this.autoError='';this.autoState='idle';
     this.autoEnabled=true;this.autoPaused=false;
     this.lastAutoSync=Date.now();
