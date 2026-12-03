@@ -4,6 +4,7 @@ import type {SyncStatus,SyncVersion,VaultServerStatus,ProfileVault} from '../typ
 import {readThemePreferences,type TerminalThemePreferences} from '../terminal-themes';
 export default function Sync({onDownload}:{onDownload:(themes?:TerminalThemePreferences)=>Promise<void>}){
   const [passphrase,setPassphrase]=useState('');
+  const [rememberUnlock,setRememberUnlock]=useState(false);
   const [status,setStatus]=useState<SyncStatus|null>(null);
   const [versions,setVersions]=useState<SyncVersion[]>([]);
   const [restoreRevision,setRestoreRevision]=useState('');
@@ -85,12 +86,12 @@ export default function Sync({onDownload}:{onDownload:(themes?:TerminalThemePref
     finally{setBusy(false);}
   };
   const unlock=()=>void action(async()=>{
-    const result=await window.shiro.syncUnlockProfiles(passphrase);
+    const result=await window.shiro.syncUnlockProfiles(passphrase,rememberUnlock);
     setPassphrase('');return result;
   },'Profile encryption unlocked locally. The recovery phrase was not sent to the server.');
   const setAuto=()=>void action(()=>window.shiro.syncAutoSet(!status?.autoEnabled),
     status?.autoEnabled?'Automatic synchronization disabled.':
-      'Automatic synchronization enabled. Changes will be checked every 45 seconds.');
+      'Automatic synchronization enabled. Changes will be checked automatically.');
   const keepLocal=()=>{
     const description=(status?.autoConflicts||[]).slice(0,7)
       .map(c=>c.section+' / '+c.name).join(', ');
@@ -168,6 +169,7 @@ export default function Sync({onDownload}:{onDownload:(themes?:TerminalThemePref
           <label>Profile encryption passphrase<input aria-label="Sync encryption passphrase"
             type="password" value={passphrase} autoComplete="off"
             onChange={e=>setPassphrase(e.target.value)}/></label>
+          {status?.canRememberUnlock&&<label><input type="checkbox" checked={rememberUnlock} onChange={e=>setRememberUnlock(e.target.checked)}/> Remember unlock in system secure storage</label>}
           <div className="snippet-actions"><button className="primary-button"
             disabled={busy||passphrase.length<12}
             onClick={unlock}><LockKeyhole size={16}/> Unlock profile encryption</button></div>
@@ -184,14 +186,14 @@ export default function Sync({onDownload}:{onDownload:(themes?:TerminalThemePref
           </div>
           <div className="credential-info" style={{display:'block'}}>
             <strong>Automatic encrypted profile synchronization</strong>
-            <p>Runs every 45 seconds while ShiroTerm is open. It combines edits to different
+            <p>Runs approximately every 10 seconds while ShiroTerm is open. It combines edits to different
               records and stops when the same record was changed on two devices.</p>
             {!status.autoReady&&<p>
-              First download or upload a snapshot above to establish a safe starting point.
+              The first synchronization reconciles both copies without inferring deletions.
             </p>}
             <div className="snippet-actions">
               <button className={status.autoEnabled?'secondary-button':'primary-button'}
-                disabled={busy||!status.encryptionReady||(!status.autoEnabled&&!status.autoReady)}
+                disabled={busy||!status.encryptionReady}
                 onClick={setAuto}>
                 {status.autoEnabled?'Disable automatic sync':'Enable automatic sync'}
               </button>
