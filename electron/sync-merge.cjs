@@ -36,9 +36,9 @@ function mergeRecords(baseRows,localRows,remoteRows,label,conflicts,preference){
       if(value!==undefined)picked.set(id,copy(value));
     }
   }
-  // Order local items first, then items newly seen on other devices.
+  // Keep server ordering stable; append locally created records.
   const ordered=[];
-  for(const id of [...l.keys(),...r.keys()]){
+  for(const id of [...r.keys(),...l.keys()]){
     if(picked.has(id)){ordered.push(picked.get(id));picked.delete(id);}
   }
   return ordered;
