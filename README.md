@@ -250,3 +250,33 @@ any mismatch. Use tags `v0.3.0`, `v0.4.0-beta.1` or
 `package.json` and lockfile. macOS releases also require the Developer ID
 signing identity and CI certificate secrets defined in the build workflow.
 Upgrade testing should precede signed tag publication.
+
+### Ed25519-only release publishing
+
+A maintainer can bootstrap the release key without an operating-system publisher
+certificate. From an authenticated GitHub CLI session in an up-to-date checkout
+of this repository, run:
+
+```sh
+node tools/configure-update-signing.cjs --publish
+````
+
+The helper creates an Ed25519 pair only when neither repository setting exists,
+keeps a private backup under the maintainer's home directory, sends the private
+key directly to GitHub Actions Secrets, and configures the public key variable.
+It refuses to replace or rotate an existing configuration. Protect the backup
+with restricted filesystem permissions and an offline encrypted backup; never
+commit or share it. A partially configured key pair requires manual recovery.
+
+The workflows also support manual dispatch from main with `ed25519_only=true`
+(build.yml) and `ed25519_release=true` (server.yml). Both publish verified signed
+manifests, reject signing-key mismatch, and refuse to replace a published release.
+The ordinary tagged desktop workflow still requires trusted OS publisher signing.
+Ed25519-only Windows/macOS downloads may show OS trust warnings. Existing builds
+without a pinned key need a one-time manual installation of a new trusted build.
+Portable Windows/Linux updates can then verify the signed manifest and archive;
+macOS also retains bundle code-signature verification, and Debian installations
+continue to use manual .deb upgrades. Server host updaters need the same public
+key installed in their root-owned configuration. Never trust a key simply because
+it was downloaded alongside an unverified update.
+
