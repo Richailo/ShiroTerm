@@ -437,8 +437,11 @@ export default function App(){
       }catch(error){if(active)setNotice('Auto-sync: '+String(error));}
       finally{running=false;}
     };
-    const timer=window.setInterval(()=>void tick(),45000);
-    return ()=>{active=false;window.clearInterval(timer);};
+    void tick();
+    const timer=window.setInterval(()=>void tick(),10000);
+    const online=()=>void tick();
+    window.addEventListener('online',online);
+    return ()=>{active=false;window.clearInterval(timer);window.removeEventListener('online',online);};
   },[refreshProfiles]);
   useEffect(()=>{
     window.shiro.profiles().then(setProfiles).catch(err=>setNotice(String(err))).finally(()=>setBooting(false));
