@@ -19,9 +19,15 @@ test('custom HTTPS trust is persistent, scoped to an origin and cannot bypass ce
   const oldCA=process.env.SHIROTERM_SYNC_CA;delete process.env.SHIROTERM_SYNC_CA;
   function certificate(name,san='IP:127.0.0.1'){
     const key=path.join(dir,name+'.key'),cert=path.join(dir,name+'.pem');
-    execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','2',
-      '-subj','/CN=ShiroTerm TLS fixture '+name,'-addext','basicConstraints=critical,CA:TRUE',
-      '-addext','subjectAltName='+san,'-keyout',key,'-out',cert],
+    const config=path.join(dir,name+'.cnf');
+    fs.writeFileSync(config,[
+      '[req]','distinguished_name=subject','x509_extensions=extensions',
+      '[subject]','[extensions]','basicConstraints=critical,CA:TRUE',
+      'keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign',
+      'subjectKeyIdentifier=hash','subjectAltName='+san,''
+    ].join('\n'));
+    execFileSync(openssl,['req','-config',config,'-x509','-newkey','rsa:2048','-nodes','-sha256','-days','2',
+      '-subj','/CN=ShiroTerm TLS fixture '+name,'-keyout',key,'-out',cert],
       {stdio:'pipe',env:{...process.env,MSYS_NO_PATHCONV:'1'}});
     return {key:fs.readFileSync(key),cert:fs.readFileSync(cert)};
   }
@@ -41,7 +47,8 @@ test('custom HTTPS trust is persistent, scoped to an origin and cannot bypass ce
     const client=new SyncClient({dir});client.endpoint=a.url;client.token='fixture-only-device-token';
     await assert.rejects(client.request('GET','/probe'),/Nieufny certyfikat HTTPS/);
     assert.equal(a.requests.length,0,'Untrusted TLS must not receive an authorization token');
-    await client.certificates.verify(a.url,first.cert);
+    await assert.doesNotReject(client.certificates.verify(a.url,first.cert),
+      'The exact certificate served over HTTPS must work as an explicit trust root');
     assert.equal(a.requests.length,0,'Certificate validation must not issue an HTTP request');
     const saved=client.certificates.set(a.url,first.cert);
     assert.equal(saved.fingerprint,new X509Certificate(first.cert).fingerprint256);

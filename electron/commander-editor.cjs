@@ -48,8 +48,10 @@ async function openFile({connections,sessionId,side,localFolder,remoteDir,name,s
   const staging=await fs.promises.mkdtemp(path.join(os.tmpdir(),'shiroterm-sftp-'));
   await fs.promises.chmod(staging,0o700).catch(()=>{});
   const local=path.join(staging,name);
+  let observed;
   try{
     await fastGet(sftp,remote,local);
+    observed=await fs.promises.stat(local);
     const result=await shell.openPath(local);
     if(result)throw Error(result);
   }catch(error){
@@ -60,9 +62,7 @@ async function openFile({connections,sessionId,side,localFolder,remoteDir,name,s
   const record={local,staging,remote,sftp,mtime:original.mtime,size:original.size,
     working:false,closed:false,debounce:null};
   editors.set(key,record);
-  const onChange=async(current,previous)=>{
-    if(record.closed||record.working||current.mtimeMs===previous.mtimeMs&&
-       current.size===previous.size)return;
+  const onChange=()=>{
     if(record.debounce)clearTimeout(record.debounce);
     record.debounce=setTimeout(async()=>{
       if(record.closed||record.working)return;
@@ -93,13 +93,20 @@ async function openFile({connections,sessionId,side,localFolder,remoteDir,name,s
       }finally{record.working=false;}
     },800);
   };
-  fs.watchFile(local,{interval:950},onChange);
+  record.poll=setInterval(async()=>{
+    if(record.closed||record.working)return;
+    const current=await fs.promises.stat(local).catch(()=>null);
+    if(!current||record.closed||record.working||
+       current.mtimeMs===observed.mtimeMs&&current.size===observed.size)return;
+    observed=current;
+    onChange();
+  },950);
   return {ok:true,opened:true,side:'remote',temporary:true};
 }
 function closeAll(){
   for(const record of editors.values()){
     record.closed=true;
-    fs.unwatchFile(record.local);
+    clearInterval(record.poll);
     if(record.debounce)clearTimeout(record.debounce);
     // Temporary editing files are cleaned when the application exits.
     void fs.promises.rm(record.staging,{recursive:true,force:true}).catch(()=>{});

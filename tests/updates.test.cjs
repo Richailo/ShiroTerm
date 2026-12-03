@@ -91,9 +91,15 @@ test('stages an archive in a dedicated directory and enforces the signed expande
   await fs.mkdir(root);
   const binary=Buffer.alloc(4096,0x31);
   await fs.writeFile(path.join(root,'application.bin'),binary);
-  const archive=path.join(directory,'new-package.tar');
-  execFileSync('tar',['-cf',archive,'-C',directory,'ShiroTerm-portable'],{windowsHide:true});
-  const target=await extractUpdate(archive,path.join(directory,'stage'),binary.length);
+  const windows=process.platform==='win32';
+  const archive=path.join(directory,windows?'new-package.zip':'new-package.tar');
+  execFileSync('tar',[windows?'-acf':'-cf',archive,'-C',directory,'ShiroTerm-portable'],{windowsHide:true});
+  const workspace=path.join(directory,'workspace');
+  const alias=windows?path.toNamespacedPath(workspace):path.join(directory,'workspace-alias');
+  await fs.mkdir(workspace);
+  if(!windows)await fs.symlink(workspace,alias,'dir');
+  const target=await extractUpdate(archive,path.join(alias,'stage'),binary.length);
+  assert.equal(target,path.join(await fs.realpath(workspace),'stage','ShiroTerm-portable'));
   assert.deepEqual(await fs.readFile(path.join(target,'application.bin')),binary);
   await assert.rejects(extractUpdate(archive,path.join(directory,'small-stage'),1024),
     /exceeds its signed expanded size/);

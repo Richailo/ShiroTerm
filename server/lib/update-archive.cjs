@@ -26,8 +26,9 @@ async function extractUpdate(archive,destination,expandedSize,{allowLinks=false}
   }
   if(roots.size!==1)throw Error('The update archive needs a single root directory.');
   await fs.mkdir(destination,{mode:0o700});
-  await run(executable,['-xf',archive,'-C',destination],options);
-  const root=path.join(destination,[...roots][0]);
+  const stagingDirectory=await fs.realpath(destination);
+  await run(executable,['-xf',archive,'-C',stagingDirectory],options);
+  const root=path.join(stagingDirectory,[...roots][0]);
   const resolved=await fs.realpath(root);
   if(path.relative(root,resolved)||!(await fs.lstat(root)).isDirectory())throw Error('Invalid update archive root.');
   let total=0;
