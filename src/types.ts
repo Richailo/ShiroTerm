@@ -36,7 +36,7 @@ export interface VaultWriteResult {id:string;name:string;revisionDate:string}
 export interface ProfileVault {id:string;name:string;kind:'personal'|'private';revision:number;updated:number;created:number}
 export interface SyncVersion {revision:number;updated:number}
 export interface SyncConflict {section:string;id:string;name:string}
-export interface SyncStatus {connected:boolean;remembered?:boolean;expiresAt?:number;reconnectAvailable?:boolean;vaultId:string;vaultName:string;encryptionReady:boolean;pairingCode:string;pairingExpiresIn:number;user:string;url:string;revision:number|null;remoteExists:boolean;vaultwarden:string;autoEnabled:boolean;autoReady:boolean;autoState:string;autoError:string;autoConflicts:SyncConflict[];lastAutoSync:number;changedLocal?:boolean;themePreferences?:import('./terminal-themes').TerminalThemePreferences|null}
+export interface SyncStatus {canRememberUnlock?:boolean;vaultSyncStates?:Record<string,{autoEnabled:boolean;autoState:string;lastAutoSync:number;conflictCount:number}>;connected:boolean;remembered?:boolean;expiresAt?:number;reconnectAvailable?:boolean;vaultId:string;vaultName:string;encryptionReady:boolean;pairingCode:string;pairingExpiresIn:number;user:string;url:string;revision:number|null;remoteExists:boolean;vaultwarden:string;autoEnabled:boolean;autoReady:boolean;autoState:string;autoError:string;autoConflicts:SyncConflict[];lastAutoSync:number;changedLocal?:boolean;themePreferences?:import('./terminal-themes').TerminalThemePreferences|null}
 export interface RemoteFile {name:string;directory:boolean;size:number;mtime:number}
 export interface CommanderLocalListing {folder:string;entries:RemoteFile[]}
 export interface CommanderProgress {sessionId:string;taskId:string;name:string;bytes:number;total:number;percent:number}
@@ -99,7 +99,7 @@ export interface ShiroBridge {
   syncPairPoll():Promise<{status:'idle'|'pending'|'approved'|'expired'} & Partial<SyncStatus>>;
   syncPairCancel():Promise<SyncStatus>;
   syncOpenConsole():Promise<void>;
-  syncUnlockProfiles(passphrase:string):Promise<SyncStatus>;
+  syncUnlockProfiles(passphrase:string,remember?:boolean):Promise<SyncStatus>;
   syncStatus():Promise<SyncStatus>;
   syncCertificateInfo(input:{url:string}):Promise<ServerCertificate|null>;
   syncCertificateImport(input:{url:string}):Promise<ServerCertificate|null>;
