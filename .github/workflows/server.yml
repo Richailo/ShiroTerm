@@ -59,7 +59,7 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; refusing to replace it" >&2; exit 1
           fi
-          actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha' 2>/dev/null || true)
           if [[ -n "$actual" && "$actual" != "$GITHUB_SHA" ]]; then
             echo "Existing tag points to a different commit" >&2; exit 1
           fi
@@ -110,10 +110,10 @@ jobs:
           export RELEASE_TAG="server-v$SERVER_VERSION"
           mkdir -p release
           node tools/sign-release.cjs server release "$IMAGE_DIGEST"
-          actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha' 2>/dev/null || true)
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq '.sha' 2>/dev/null || true)
           if [[ -z "$actual" ]]; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" >/dev/null
           elif [[ "$actual" != "$GITHUB_SHA" ]]; then
             echo "Existing tag points to a different commit" >&2; exit 1
           fi
-          gh release create "$RELEASE_TAG" release/shiroterm-server-image.json release/shiroterm-update.json release/shiroterm-update.json.sig --title "ShiroTerm Server $RELEASE_TAG" --notes-file server/RELEASE_NOTES.md --verify-tag
+          gh release create "$RELEASE_TAG" release/shiroterm-server-image.json release/shiroterm-update.json release/shiroterm-update.json.sig --title "ShiroTerm Server $RELEASE_TAG" --notes-file server/RELEASE_NOTES.md --verify-tag --latest=false
