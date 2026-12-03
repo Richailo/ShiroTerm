@@ -9,6 +9,11 @@ on:
       - 'electron/sync.cjs'
       - '.github/workflows/server.yml'
   workflow_dispatch:
+    inputs:
+      ed25519_release:
+        description: 'Publish an Ed25519-authenticated server release from main'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -23,7 +28,7 @@ jobs:
       - run: npm test --prefix server
   container:
     needs: test
-    if: startsWith(github.ref, 'refs/tags/server-v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/server-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.ed25519_release == true)
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     permissions:
@@ -42,6 +47,22 @@ jobs:
           VERSION=$(node -p "require('./server/package.json').version")
           if [ "$EVENT_NAME" != workflow_dispatch ] && [ "$RELEASE_REF" != "server-v$VERSION" ]; then exit 1; fi
           echo "SERVER_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Validate release key and tag before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHIROTERM_UPDATE_PUBLIC_KEY: ${{ vars.SHIROTERM_UPDATE_PUBLIC_KEY }}
+          SHIROTERM_RELEASE_SIGNING_KEY: ${{ secrets.SHIROTERM_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          node -e "const c=require('node:crypto'),k=c.createPrivateKey(process.env.SHIROTERM_RELEASE_SIGNING_KEY),p=c.createPublicKey(process.env.SHIROTERM_UPDATE_PUBLIC_KEY);if(k.asymmetricKeyType!=='ed25519'||!c.createPublicKey(k).equals(p))throw Error('Release key mismatch')"
+          tag="server-v$SERVER_VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it" >&2; exit 1
+          fi
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
+          if [[ -n "$actual" && "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Existing tag points to a different commit" >&2; exit 1
+          fi
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build test image
@@ -79,14 +100,20 @@ jobs:
           cache-from: type=gha,scope=shiroterm-server
           cache-to: type=gha,scope=shiroterm-server,mode=max
       - name: Publish signed update metadata
-        if: startsWith(github.ref, 'refs/tags/server-v')
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
           SHIROTERM_UPDATE_PUBLIC_KEY: ${{ vars.SHIROTERM_UPDATE_PUBLIC_KEY }}
           SHIROTERM_RELEASE_SIGNING_KEY: ${{ secrets.SHIROTERM_RELEASE_SIGNING_KEY }}
         run: |
+          set -euo pipefail
+          export RELEASE_TAG="server-v$SERVER_VERSION"
           mkdir -p release
           node tools/sign-release.cjs server release "$IMAGE_DIGEST"
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha' 2>/dev/null || true)
+          if [[ -z "$actual" ]]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" >/dev/null
+          elif [[ "$actual" != "$GITHUB_SHA" ]]; then
+            echo "Existing tag points to a different commit" >&2; exit 1
+          fi
           gh release create "$RELEASE_TAG" release/shiroterm-server-image.json release/shiroterm-update.json release/shiroterm-update.json.sig --title "ShiroTerm Server $RELEASE_TAG" --notes-file server/RELEASE_NOTES.md --verify-tag
