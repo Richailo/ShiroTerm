@@ -1,0 +1,131 @@
+name: Publish unsigned 0.4.0 preview (one-time)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-unsigned-040.yml']
+permissions:
+  contents: read
+concurrency:
+  group: shiroterm-unsigned-040-preview
+  cancel-in-progress: false
+jobs:
+  desktop:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: 2541f027dcfc1315810e24877f7c22ade303ece6
+      BUILD_RUN: '47190738508'
+      TAG: v0.4.0-unsigned.1
+    steps:
+      - name: Validate source and download successful build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Preview already published"; exit 1
+          fi
+          gh run view "$BUILD_RUN" --repo "$GH_REPO" --json headSha,headBranch,conclusion,event > run.json
+          jq -e --arg sha "$SOURCE_SHA" '.headSha == $sha and .headBranch == "main" and .conclusion == "success" and .event == "push"' run.json
+          gh run download "$BUILD_RUN" --repo "$GH_REPO" --pattern 'ShiroTerm-Ready-*' --dir artifacts
+          mkdir release
+          for file in artifacts/ShiroTerm-Ready-*/*; do
+            test -f "$file"
+            name=$(basename "$file")
+            case "$name" in
+              ShiroTerm-0.4.0-win32-x64.zip|ShiroTerm-0.4.0-win32-x64-setup.exe|ShiroTerm-0.4.0-linux-x64.tar.gz|ShiroTerm-0.4.0-linux-x64.deb|ShiroTerm-0.4.0-darwin-x64.tar.gz|ShiroTerm-0.4.0-darwin-x64.dmg|ShiroTerm-0.4.0-darwin-arm64.tar.gz|ShiroTerm-0.4.0-darwin-arm64.dmg) ;;
+              *) echo "Unexpected asset: $name" >&2; exit 1 ;;
+            esac
+            test ! -e "release/$name"
+            cp "$file" "release/$name"
+          done
+          cd release
+          test -f ShiroTerm-0.4.0-win32-x64.zip
+          test -f ShiroTerm-0.4.0-win32-x64-setup.exe
+          test -f ShiroTerm-0.4.0-linux-x64.tar.gz
+          test -f ShiroTerm-0.4.0-linux-x64.deb
+          shopt -s nullglob
+          macarchives=(ShiroTerm-0.4.0-darwin-*.tar.gz)
+          macinstallers=(ShiroTerm-0.4.0-darwin-*.dmg)
+          test "${#macarchives[@]}" -ge 1
+          test "${#macarchives[@]}" = "${#macinstallers[@]}"
+          sha256sum *.zip *.tar.gz *.exe *.deb *.dmg > SHA256SUMS.txt
+      - name: Publish explicitly unsigned manual-download preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          **Unsigned temporary preview — manual installation only.**
+          ShiroTerm 0.4.0 introduces Serial Console, MikroTik WinBox and SSH key management.
+          These packages are from the successful main-branch CI build, not the signed release pipeline.
+          Windows may display SmartScreen warnings and macOS Gatekeeper may block the application.
+          No signed update manifest is provided; this preview is not a trusted automatic update.
+          SHA256SUMS.txt verifies file integrity, not publisher identity.
+          The final signed v0.4.0 release will use the separate protected release workflow.
+          EOF
+          gh release create "$TAG" release/* --repo "$GH_REPO" --target "$SOURCE_SHA" --prerelease --title "ShiroTerm 0.4.0 — unsigned preview" --notes-file notes.md
+  server:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: server-v0.3.0-unsigned.1
+      IMAGE: ghcr.io/richailo/shiroterm-server:0.3.0-unsigned.1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 2541f027dcfc1315810e24877f7c22ade303ece6
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: npm test --prefix server
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: server
+          load: true
+          tags: shiroterm-server:test
+          platforms: linux/amd64
+      - name: Validate Compose and hardened container
+        run: |
+          cd server
+          node setup.cjs sync.example.test
+          docker compose config --quiet
+          cd ..
+          node server/tests/container-smoke.cjs
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Refuse to replace an existing preview
+        run: |
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then exit 1; fi
+          if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then exit 1; fi
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        id: image
+        with:
+          context: server
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ env.IMAGE }}
+          labels: org.opencontainers.image.revision=2541f027dcfc1315810e24877f7c22ade303ece6
+      - name: Publish unsigned server preview
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '{"image":"ghcr.io/richailo/shiroterm-server@%s"}\n' "$DIGEST" > shiroterm-server-image.json
+          printf 'Unsigned manual-deployment preview of Sync Server 0.3.0. Image: ghcr.io/richailo/shiroterm-server@%s\nNo signed update manifest. The latest and stable image tags are unchanged.\n' "$DIGEST" > notes.md
+          gh release create "$TAG" shiroterm-server-image.json --repo "$GH_REPO" --target 2541f027dcfc1315810e24877f7c22ade303ece6 --prerelease --title "ShiroTerm Sync Server 0.3.0 — unsigned preview" --notes-file notes.md
