@@ -156,6 +156,7 @@ app.whenReady().then(()=>{
   ipcMain.handle('sync:download',()=>sync.runManual(()=>sync.download()));
   ipcMain.handle('sync:auto-set',(_event,enabled)=>sync.runManual(()=>sync.setAuto(enabled)));
   ipcMain.handle('sync:auto-tick',(_event,themes)=>sync.autoSweep(themes));
+  ipcMain.handle('sync:resolve-remote',(_event,themes)=>sync.runManual(()=>sync.resolveKeepRemote(themes)));
   ipcMain.handle('sync:resolve-local',(_event,themes)=>sync.runManual(()=>sync.resolveKeepLocal(themes)));
   ipcMain.handle('sync:history',()=>sync.history());
   ipcMain.handle('sync:restore',(_event,revision)=>sync.runManual(()=>sync.restoreVersion(revision)));
