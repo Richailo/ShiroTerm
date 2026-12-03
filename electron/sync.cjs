@@ -159,9 +159,13 @@ class SyncClient {
     for(const key of vaultStateFields)this[key]=state[key];
   }
   async runManual(task){
-    if(this.manualBusy||this.sweepBusy||this.autoBusy)throw Error('Synchronization is busy; try again shortly.');
+    if(this.manualBusy)throw Error('Another synchronization action is already queued.');
     this.manualBusy=true;
-    try{return await task();}finally{this.manualBusy=false;}
+    try{
+      if(this.sweepDone)await this.sweepDone;
+      if(this.autoBusy)throw Error('Synchronization is busy; try again shortly.');
+      return await task();
+    }finally{this.manualBusy=false;}
   }
   get baselineFile(){
     if(!this.store?.dir)return null;
@@ -770,6 +774,7 @@ class SyncClient {
     if(this.manualBusy||this.sweepBusy||this.restoringSession||!this.token)
       return {...this.status(),changedLocal:false};
     this.sweepBusy=true;
+    let complete;this.sweepDone=new Promise(resolve=>{complete=resolve;});
     const token=this.token,endpoint=this.endpoint,user=this.user,epoch=this.restoreEpoch;
     const sameAccount=()=>this.token===token&&this.endpoint===endpoint&&this.user===user&&this.restoreEpoch===epoch;
     let active={...this.status(),changedLocal:false};
@@ -782,7 +787,8 @@ class SyncClient {
       if(!sameAccount())return this.status();
       if(this.autoEnabled&&Date.now()>=(this.retryAt||0))
         active=await this.autoTick(themePreferences);
-      if(!sameAccount()||!this.store.forkVault)return active;
+      if(!sameAccount())return this.status();
+      if(!this.store?.forkVault||this.manualBusy)return active;
       if(!this.authorizedVaults||Date.now()-(this.vaultListAt||0)>60000){
         try{
           this.authorizedVaults=await this.listProfileVaults();
@@ -797,7 +803,9 @@ class SyncClient {
       const v=candidates[this.sweepCursor++%candidates.length];
       const parked=this.vaultStates.get(v.id);
       if(parked&&(Date.now()<(parked.retryAt||0)||(parked.passphrase&&!parked.autoEnabled)))return active;
-      const worker=new SyncClient(this.store.forkVault(v.id));
+      let worker;
+      try{worker=new SyncClient(this.store.forkVault(v.id));}
+      catch{return active;}
       Object.assign(worker,{token,endpoint,user,vaultId:v.id,vaultName:v.name});
       worker.request=async(...args)=>{
         if(!sameAccount())throw Error('Sync account changed.');
@@ -815,9 +823,11 @@ class SyncClient {
       }catch{worker.autoState='error';worker.autoError='Vault could not be synchronized.';worker.retryAt=Date.now()+60000;}
       if(sameAccount())this.vaultStates.set(v.id,worker.captureVaultState());
       return {...this.status(),changedLocal:active.changedLocal,themePreferences:active.themePreferences};
-    }finally{this.sweepBusy=false;}
+    }finally{this.sweepBusy=false;this.sweepDone=null;complete();}
   }
-  async resolveKeepLocal(themePreferences=null){
+  resolveKeepLocal(themePreferences=null){return this.resolveConflict('local',themePreferences);}
+  resolveKeepRemote(themePreferences=null){return this.resolveConflict('remote',themePreferences);}
+  async resolveConflict(preference,themePreferences=null){
     this.requireEncryption();
     if(this.autoState!=='conflict'||!this.autoConflicts.length)
       throw Error('There is no pending synchronization conflict to resolve.');
@@ -830,15 +840,16 @@ class SyncClient {
     if(!remote.blob)throw Error('Server snapshot missing');
     const theirs=this.decrypt(remote.blob);
     const local=this.snapshot(themePreferences);
-    const {merged:payload}=mergeProfiles(this.baseline||emptyProfile(),local,theirs,'local');
+    const {merged:payload}=mergeProfiles(this.baseline||emptyProfile(),local,theirs,preference);
     preserveSchema(payload,theirs);
     await this.requireConnectionProtocol(payload);
     checkContext();
-    if(profileSchema(payload)>1)this.store.bindKeySyncScope?.(this.keyScope);
+    if(!equal(local,this.snapshot(themePreferences)))throw Error('Local profiles changed. Review conflicts again.');
+    this.store.bindKeySyncScope?.(this.keyScope);
     const changed=!equal(payload,local);
     const prepared=changed?this.prepareLocal(payload):null;
-    const saved=await this.request('PUT',this.snapshotPath,{
-      expected_revision:remote.revision,blob:this.encrypt(payload)});
+    const saved=equal(payload,theirs)?{revision:remote.revision}:
+      await this.request('PUT',this.snapshotPath,{expected_revision:remote.revision,blob:this.encrypt(payload)});
     checkContext();
     if(changed){
       if(!equal(local,this.snapshot(themePreferences)))
@@ -850,7 +861,7 @@ class SyncClient {
     this.autoEnabled=true;this.autoPaused=false;
     this.lastAutoSync=Date.now();
     this.saveBaseline();
-    return this.status();
+    return {...this.status(),changedLocal:changed,themePreferences:changed?(payload.ThemePreferences||null):null};
   }
 }
 module.exports={SyncClient};
