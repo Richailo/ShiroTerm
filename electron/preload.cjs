@@ -51,7 +51,7 @@ contextBridge.exposeInMainWorld('shiro',{
   syncPairPoll:()=>invoke('sync:pair-poll'),
   syncPairCancel:()=>invoke('sync:pair-cancel'),
   syncOpenConsole:()=>invoke('sync:open-console'),
-  syncUnlockProfiles:passphrase=>invoke('sync:unlock',passphrase),
+  syncUnlockProfiles:(passphrase,remember=false)=>invoke('sync:unlock',passphrase,remember),
   syncStatus:()=>invoke('sync:status'),
   syncCertificateInfo:input=>invoke('sync:certificate-info',input),
   syncCertificateImport:input=>invoke('sync:certificate-import',input),
