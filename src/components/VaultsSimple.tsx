@@ -9,6 +9,7 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
   const [versions,setVersions]=useState<SyncVersion[]>([]);
   const [revision,setRevision]=useState('');
   const [phrase,setPhrase]=useState('');
+  const [rememberUnlock,setRememberUnlock]=useState(false);
   const [newName,setNewName]=useState('');
   const [creating,setCreating]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -64,9 +65,9 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
     },'Nowy sejf został utworzony.');
   };
   const unlock=()=>void perform(async()=>{
-    await window.shiro.syncUnlockProfiles(phrase);
+    await window.shiro.syncUnlockProfiles(phrase,rememberUnlock);
     setPhrase('');
-  },'Szyfrowanie profili zostało odblokowane.');
+  },'Sejf odblokowany. Synchronizacja rozpocznie się automatycznie.');
   const upload=()=>{
     if(status?.remoteExists&&!confirm('Zastąpić zaszyfrowaną kopię na serwerze danymi z tego komputera?'))return;
     void perform(()=>window.shiro.syncUpload(!!status?.remoteExists,readThemePreferences()),
@@ -111,7 +112,7 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
                 className={'vaults-choice '+(v.id===status.vaultId?'is-current':'')}
                 disabled={busy} onClick={()=>void select(v.id)}>
                 <FolderLock size={19}/>
-                <span><strong>{v.name}</strong><small>{v.kind==='personal'?'Osobisty':'Prywatny'} · wersja {v.revision}</small></span>
+                <span><strong>{v.name}</strong><small>{v.kind==='personal'?'Osobisty':'Prywatny'} · wersja {v.revision} · {v.id===status.vaultId?(status.autoEnabled?status.autoState:'wstrzymana / zablokowana'):(status.vaultSyncStates?.[v.id]?.autoState||'zablokowany')}</small></span>
                 {v.id===status.vaultId&&<ShieldCheck size={18}/>}
               </button>)}
             </div>
@@ -137,8 +138,10 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
                   onChange={e=>setPhrase(e.target.value)}/></label>
               <button className="primary-button" disabled={busy||phrase.length<12}
                 onClick={unlock}><LockKeyhole size={15}/> Odblokuj</button>
-              <small>Wymagane tylko do synchronizacji. Hasło nie opuszcza komputera.</small>
+              {status.canRememberUnlock&&<label><input type="checkbox" checked={rememberUnlock} onChange={e=>setRememberUnlock(e.target.checked)}/> Zapamiętaj odblokowanie w bezpiecznym magazynie systemowym</label>}
+              <small>Hasło nie opuszcza komputera. Po odblokowaniu sejf synchronizuje się w tle.</small>
             </div>}
+            <p>Automatyczna synchronizacja: {status.autoEnabled?status.autoState:'wstrzymana / zablokowana'} · {status.lastAutoSync?new Date(status.lastAutoSync).toLocaleTimeString():'jeszcze nie synchronizowano'}</p>
             <div className="vaults-actions">
               <button className="primary-button" disabled={busy||!status.encryptionReady}
                 onClick={upload}><CloudUpload size={17}/> Zapisz na serwerze</button>
@@ -158,7 +161,7 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
             <div className="vaults-advanced-body">
               <div className="vaults-setting-row">
                 <div><strong>Automatyczna synchronizacja</strong></div>
-                <button className="secondary-button" disabled={busy||!status.encryptionReady||(!status.autoEnabled&&!status.autoReady)}
+                <button className="secondary-button" disabled={busy||!status.encryptionReady||false}
                   onClick={()=>void perform(()=>window.shiro.syncAutoSet(!status.autoEnabled),
                     status.autoEnabled?'Automatyczna synchronizacja wyłączona.':'Automatyczna synchronizacja włączona.')}>
                   {status.autoEnabled?'Wyłącz':'Włącz'}
@@ -178,11 +181,11 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
               {!!conflicts.length&&<div className="vaults-setting-row">
                 <p>Zmiany na serwerze i komputerze są sprzeczne.</p>
                 <button className="secondary-button" disabled={busy}
-                  onClick={download}>Zachowaj wersję z serwera</button>
+                  onClick={()=>{if(confirm('Zachować zmiany serwera tylko w sprzecznych rekordach?'))void perform(async()=>{const result=await window.shiro.syncResolveRemote(readThemePreferences());await onDownload(result.themePreferences||undefined);},'Konflikty rozwiązano, zachowując pozostałe zmiany.');}}>Zachowaj wersję z serwera</button>
                 <button className="secondary-button" disabled={busy}
                   onClick={()=>{
                     if(!confirm('Nadpisać nowsze zmiany na serwerze danymi z tego komputera?'))return;
-                    void perform(()=>window.shiro.syncResolveLocal(readThemePreferences()),
+                    void perform(async()=>{const result=await window.shiro.syncResolveLocal(readThemePreferences());await onDownload(result.themePreferences||undefined);},
                       'Zachowano lokalną wersję.');
                   }}>Zachowaj lokalną</button>
               </div>}
