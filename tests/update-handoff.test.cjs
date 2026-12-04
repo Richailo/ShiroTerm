@@ -102,7 +102,9 @@ cwd:${JSON.stringify(root)},env,state:${JSON.stringify(state)},nonce:${JSON.stri
         if(await fs.stat(path.join(state,nonce+'.result')).catch(()=>null))break;
         await new Promise(resolve=>setTimeout(resolve,100));
       }
-      assert.match(await fs.readFile(path.join(state,nonce+'.log'),'utf8'),/Update helper ready/);
+      const log=await fs.readFile(path.join(state,nonce+'.log'),'utf8');
+      assert.match(log,/Update helper ready/);
+      assert.ok(await fs.stat(path.join(state,nonce+'.result')).catch(()=>null),'Helper did not finish: '+log);
     }else{
       try{await run(executable,args,{env,timeout:15000,windowsHide:true});assert.equal(outcome,'installed');}
       catch(error){if(outcome==='installed'||error.code!==1)throw error;}
