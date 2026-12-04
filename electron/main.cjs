@@ -161,18 +161,18 @@ app.whenReady().then(()=>{
   ipcMain.handle('sync:history',()=>sync.history());
   ipcMain.handle('sync:restore',(_event,revision)=>sync.runManual(()=>sync.restoreVersion(revision)));
   ipcMain.handle('profiles:list',()=>store.list());
-  ipcMain.handle('profiles:save',(_event,record)=>saveHostWithPort(store,serial,record));
-  ipcMain.handle('credentials:save',(_event,record)=>store.saveCredential(record));
-  ipcMain.handle('credentials:remove',(_event,id)=>{store.removeCredential(id);return true;});
+  ipcMain.handle('profiles:save',(_event,record,expected)=>saveHostWithPort(store,serial,record,expected));
+  ipcMain.handle('credentials:save',(_event,record,expected)=>store.saveCredential(record,expected));
+  ipcMain.handle('credentials:remove',(_event,id,expected)=>{store.removeCredential(id,expected);return true;});
   ipcMain.handle('credentials:password',(_event,id,password)=>{
     store.saveCredentialPassword(id,password);return true;
   });
-  ipcMain.handle('profiles:remove',(_event,id)=>{
+  ipcMain.handle('profiles:remove',(_event,id,expected)=>{
     if(!limited(id,100))throw new Error('Invalid id');
-    store.removeHost(id);return true;
+    store.removeHost(id,expected);return true;
   });
-  ipcMain.handle('snippets:save',(_event,snippet)=>store.saveSnippet(snippet));
-  ipcMain.handle('snippets:remove',(_event,id)=>store.removeSnippet(id));
+  ipcMain.handle('snippets:save',(_event,snippet,expected)=>store.saveSnippet(snippet,expected));
+  ipcMain.handle('snippets:remove',(_event,id,expected)=>store.removeSnippet(id,expected));
   ipcMain.handle('activity:list',()=>activity.list());
   ipcMain.handle('activity:clear',()=>activity.clear());
   ipcMain.handle('known:list',()=>store.knownHosts());
