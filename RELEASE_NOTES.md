@@ -5,6 +5,7 @@ ShiroTerm 0.4.1 – Automatic encrypted vault synchronization
 - Other unlocked vaults synchronize independently. Optional remembered unlock uses OS-protected storage only.
 - Revision checks and three-way merge preserve concurrent independent edits; conflicting changes require an explicit choice.
 - Offline changes are retained; stale editor saves are rejected.
+- Application-themed confirmations and warnings replace system message boxes, with safe cancellation. Update alerts stay in the application.
 - Sync Server 0.3.1 adds web-based encrypted revision history and restore.
 - Local passwords, hardware ports and executable paths remain device-local; SSH key and passphrase sync remain opt-in.
 
