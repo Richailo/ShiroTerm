@@ -74,7 +74,7 @@ function registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWind
     timer.unref?.();
     return true;
   });
-  ipcMain.handle('winbox:save-password',(_event,id,password,expectedVersion)=>store.saveWinBoxPassword(id,password,expectedVersion));
+  ipcMain.handle('winbox:save-password',(_event,id,password,expectedVersion,expectedHost)=>store.saveWinBoxPassword(id,password,expectedVersion,expectedHost));
   ipcMain.handle('winbox:forget-password',(_event,id,expectedVersion)=>{
     if(!store.config.Sessions.some(row=>row.Id===id&&row.Protocol==='WINBOX'))throw Error('WinBox host was not found.');
     store.saveWinBoxPassword(id,'',expectedVersion);
