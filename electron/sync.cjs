@@ -86,6 +86,7 @@ class SyncClient {
     this.clearSessionFile();
     this.clearRememberedUnlocks();
     this.vaultStates.clear();this.authorizedVaults=null;this.vaultListAt=0;
+    this.metadataFailures=0;this.metadataRetryAt=0;
     this.autoPaused=false;this.baselineInvalid=false;this.retryAt=0;this.retryCount=0;
     this.token='';this.sessionExpires=0;this.passphrase='';this.user='';this.revision=null;
     this.remoteExists=false;this.baseline=null;this.autoEnabled=false;
@@ -770,6 +771,12 @@ class SyncClient {
       return {...this.status(),changedLocal:false};
     }finally{if(this.keyScope===scope&&this.token===token)this.autoBusy=false;}
   }
+  shouldReconcile(remoteRevision,themePreferences){
+    if(!this.autoEnabled||!this.passphrase||Date.now()<(this.retryAt||0))return false;
+    if(!this.baseline||!this.lastAutoSync||!Number.isSafeInteger(remoteRevision)||remoteRevision!==this.revision)return true;
+    try{return !equal(this.snapshot(themePreferences),this.baseline);}
+    catch{return true;}
+  }
   async autoSweep(themePreferences=null){
     if(this.manualBusy||this.sweepBusy||this.restoringSession||!this.token)
       return {...this.status(),changedLocal:false};
@@ -785,23 +792,43 @@ class SyncClient {
         catch{this.retryAt=Date.now()+60000;this.autoError='Remembered vault could not be unlocked; retrying.';}
       }
       if(!sameAccount())return this.status();
-      if(this.autoEnabled&&Date.now()>=(this.retryAt||0))
-        active=await this.autoTick(this.vaultId==='personal'?themePreferences:(this.baseline?.ThemePreferences??null));
+      if(Date.now()<(this.metadataRetryAt||0))return active;
+      if(!this.passphrase&&!this.vaultStates.size&&!Object.keys(remembered).length)return active;
+      // Fetch one small revision list instead of downloading/decrypting every snapshot.
+      try{
+        this.authorizedVaults=await this.listProfileVaults();
+        this.vaultListAt=Date.now();this.metadataFailures=0;this.metadataRetryAt=0;
+      }catch(error){
+        if(!sameAccount())return this.status();
+        this.metadataFailures=Math.min(5,(this.metadataFailures||0)+1);
+        this.metadataRetryAt=Date.now()+Math.min(60000,1000*2**this.metadataFailures);
+        if(this.autoEnabled){this.autoState='error';this.autoError='Sync server unavailable; local changes retained.';}
+        return {...this.status(),changedLocal:false};
+      }
+      if(!sameAccount())return this.status();
+      const activeThemes=this.vaultId==='personal'?themePreferences:(this.baseline?.ThemePreferences??null);
+      const activeRemote=this.authorizedVaults.find(v=>v.id===this.vaultId);
+      if(activeRemote&&this.shouldReconcile(activeRemote.revision,activeThemes))
+        active=await this.autoTick(activeThemes);
+      else if(activeRemote&&this.autoEnabled&&this.autoState==='error'&&this.baseline){
+        this.autoState='idle';this.autoError='';active={...this.status(),changedLocal:false};
+      }
       if(this.vaultId!=='personal')active.themePreferences=null;
       if(!sameAccount())return this.status();
       if(!this.store?.forkVault||this.manualBusy)return active;
-      if(!this.authorizedVaults||Date.now()-(this.vaultListAt||0)>60000){
-        try{
-          this.authorizedVaults=await this.listProfileVaults();
-          this.vaultListAt=Date.now();
-        }catch{return active;}
-      }
       if(!sameAccount())return this.status();
       const candidates=(this.authorizedVaults||[]).filter(v=>v.id!==this.vaultId&&
         (this.vaultStates.get(v.id)?.passphrase||remembered[v.id]));
       if(!candidates.length)return active;
       // One inactive vault per sweep, with an independent retry budget.
-      const v=candidates[this.sweepCursor++%candidates.length];
+      const available=candidates.filter(v=>{
+        const state=this.vaultStates.get(v.id);
+        return !state||Date.now()>=(state.retryAt||0)&&(!state.passphrase||state.autoEnabled);
+      });
+      if(!available.length)return active;
+      const changed=available.filter(v=>!this.vaultStates.get(v.id)?.lastAutoSync||v.revision!==this.vaultStates.get(v.id)?.revision);
+      const pool=changed.length?changed:available;
+      const v=pool[this.sweepCursor++%pool.length];
       const parked=this.vaultStates.get(v.id);
       if(parked&&(Date.now()<(parked.retryAt||0)||(parked.passphrase&&!parked.autoEnabled)))return active;
       let worker;
@@ -819,8 +846,15 @@ class SyncClient {
       try{
         if(parked?.passphrase)worker.applyVaultState(parked);
         else await worker.unlockProfiles(remembered[v.id]);
-        if(sameAccount()&&worker.autoEnabled)
-          await worker.autoTick(worker.baseline?.ThemePreferences??null);
+        const themes=v.id==='personal'?themePreferences:(worker.baseline?.ThemePreferences??null);
+        if(sameAccount()&&worker.shouldReconcile(v.revision,themes)){
+          const result=await worker.autoTick(themes);
+          // Global preferences live in Personal even if another vault is selected.
+          if(v.id==='personal'&&result.changedLocal&&result.themePreferences){
+            active.themePreferences=result.themePreferences;
+            active.changedLocal=true;
+          }
+        }
       }catch{worker.autoState='error';worker.autoError='Vault could not be synchronized.';worker.retryAt=Date.now()+60000;}
       if(sameAccount())this.vaultStates.set(v.id,worker.captureVaultState());
       return {...this.status(),changedLocal:active.changedLocal,themePreferences:active.themePreferences};
