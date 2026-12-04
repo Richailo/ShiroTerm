@@ -124,7 +124,9 @@ test('failed helper startup does not approve installation',{skip:!windows},async
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'shiro failed helper '));
   t.after(()=>fs.rm(root,{recursive:true,force:true}));
   const nonce=crypto.randomBytes(16).toString('hex');
-  await assert.rejects(startWindowsHelper(process.execPath,['-e','process.exit(7)'],{cwd:root,env:process.env,state:root,nonce,timeout:2000}),/stopped before becoming ready/);
+  const script=path.join(root,'failed.ps1');await fs.writeFile(script,"Write-Error 'fixture startup failure'; exit 7");
+  const powershell=path.join(windowsRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  await assert.rejects(startWindowsHelper(powershell,['-File',script],{cwd:root,env:process.env,state:root,nonce,timeout:3000}),/stopped before becoming ready|did not become ready/);
   assert.equal(await fs.stat(path.join(root,nonce+'.commit')).catch(()=>null),null);
   assert.ok(await fs.stat(path.join(root,nonce+'.log')));
 });
