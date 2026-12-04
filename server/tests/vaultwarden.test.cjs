@@ -109,3 +109,40 @@ test('Vaultwarden metadata-only edit, username matching, protected items and tra
     await assert.rejects(f.vault.password('alice',item.id),/not found/);
   }finally{f.close();}
 });
+
+test('authenticated desktop Vaultwarden management routes expose metadata, enforce username, and soft-delete',async()=>{
+  const fake=fixture();
+  const {fixture:serverFixture,login,ADMIN_PASSWORD}=require('./helpers.cjs');
+  const f=await serverFixture({service:{vaultFactory:()=>fake.vault}});
+  try{
+    const browser=await login(f);
+    const credentials={email:'fixture@example.test',password:'fixture-master'};
+    assert.equal((await f.request('/console/api/vault/connect',{headers:browser.headers,body:credentials})).status,200);
+    const desktop=await f.request('/v1/auth/login',{body:{username:'admin',password:ADMIN_PASSWORD}});
+    assert.equal(desktop.status,200);
+    const headers={Authorization:'Bearer '+desktop.body.token};
+    const request=(route,body)=>f.request(route,{headers,...(body===undefined?{}:{body})});
+    assert.equal((await request('/v1/capabilities')).body.vaultManagement,1);
+    assert.equal((await f.request('/v1/vault/items')).status,401);
+    const items=await request('/v1/vault/items');
+    assert.equal(items.status,200);
+    assert.equal(items.body.items.find(i=>i.id===fake.personal.id).username,'demo');
+    assert.ok(!JSON.stringify(items.body).includes('private-vault-password'));
+    assert.equal((await request('/v1/vault/password',{itemId:fake.personal.id,expectedUsername:'wrong'})).status,409);
+    const secret=await request('/v1/vault/password',{itemId:fake.personal.id,expectedUsername:'demo'});
+    assert.equal(secret.status,200);
+    assert.equal(secret.headers['cache-control'],'no-store');
+    assert.equal(secret.body.password,'private-vault-password');
+    const created=await request('/v1/vault/item/create',{name:'fixture API',username:'demo',password:'fixture-api-only'});
+    assert.equal(created.status,201);
+    assert.ok(!JSON.stringify(created.body).includes('fixture-api-only'));
+    const edit=await request('/v1/vault/item/update',{itemId:created.body.id,name:'renamed fixture',username:'demo',expectedRevision:created.body.revisionDate});
+    assert.equal(edit.status,200);
+    assert.equal(fake.items.get(created.body.id).login.password,'fixture-api-only');
+    assert.equal((await request('/v1/vault/item/delete',{itemId:created.body.id,expectedRevision:'stale'})).status,409);
+    assert.equal((await request('/v1/vault/item/delete',{itemId:created.body.id,expectedRevision:edit.body.revisionDate})).status,200);
+    assert.ok(fake.items.get(created.body.id).deletedDate);
+    assert.equal((await request('/v1/vault/disconnect',{})).status,200);
+    assert.equal((await request('/v1/vault/items')).status,423);
+  }finally{await f.close();fake.close();}
+});
