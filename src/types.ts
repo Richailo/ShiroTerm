@@ -80,7 +80,7 @@ export interface ShiroBridge {
   testWinBox(override?:string):Promise<WinBoxLaunch>;
   openWinBox(id:string):Promise<WinBoxLaunch>;
   copyWinBoxPassword(id:string):Promise<boolean>;
-  saveWinBoxPassword(id:string,password:string,version:string):Promise<string>;
+  saveWinBoxPassword(id:string,password:string,version:string,host:Host):Promise<string>;
   forgetWinBoxPassword(id:string,version:string):Promise<boolean>;
   openWebFig(id:string):Promise<void>;
   updateStatus():Promise<UpdateStatus>;
