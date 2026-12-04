@@ -35,7 +35,10 @@ async function startWindowsHelper(launcher,args,{cwd,env,state,nonce,timeout=200
   const log=await fs.open(path.join(state,nonce+'.log'),'wx',0o600);
   let child,exit,launchError,committed=false;
   try{
-    child=spawn(launcher,args,{cwd,env,detached:true,windowsHide:true,stdio:['ignore',log.fd,log.fd]});
+    // Windows PowerShell 5.1 can silently exit without executing -File when
+    // spawned with DETACHED_PROCESS. CREATE_NO_WINDOW + unref avoids that
+    // failure while letting the helper outlive the Electron parent.
+    child=spawn(launcher,args,{cwd,env,detached:false,windowsHide:true,stdio:['ignore',log.fd,log.fd]});
     child.once('error',error=>{launchError=error;});
     child.once('exit',(code,signal)=>{exit={code,signal};});
     const deadline=Date.now()+timeout;
