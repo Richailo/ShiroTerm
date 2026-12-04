@@ -32,31 +32,43 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // The process 'spawn' event only proves CreateProcess succeeded. Wait until
 // PowerShell has actually entered the helper, before allowing Electron to exit.
 async function startWindowsHelper(launcher,args,{cwd,env,state,nonce,timeout=20000}){
-  const log=await fs.open(path.join(state,nonce+'.log'),'wx',0o600);
-  let child,exit,launchError,committed=false;
+  // Windows PowerShell 5.1 silently exits with DETACHED_PROCESS on some hosts.
+  // An attached bootstrap launches an independent hidden process using the
+  // Windows process API (Start-Process), outside Node's child-process job.
+  const helper=args.at(-1);
+  if(!path.isAbsolute(helper)||!helper.toLowerCase().endsWith('.ps1'))throw Error('Invalid Windows update helper.');
+  const bootstrap=String.raw`
+$ErrorActionPreference='Stop'
+$arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',([char]34+$env:SHIRO_UPDATE_HELPER+[char]34))
+$child=Start-Process -FilePath $env:SHIRO_UPDATE_POWERSHELL -ArgumentList $arguments -WorkingDirectory $env:SHIRO_UPDATE_WORK -WindowStyle Hidden -RedirectStandardOutput $env:SHIRO_UPDATE_LOG -RedirectStandardError $env:SHIRO_UPDATE_ERR_LOG -PassThru
+Write-Output $child.Id
+`;
+  const log=path.join(state,nonce+'.log'),errLog=path.join(state,nonce+'.stderr.log');
+  const bootstrapEnv={...env,SHIRO_UPDATE_HELPER:helper,SHIRO_UPDATE_POWERSHELL:launcher,
+    SHIRO_UPDATE_WORK:cwd,SHIRO_UPDATE_LOG:log,SHIRO_UPDATE_ERR_LOG:errLog};
+  let pid;
   try{
-    // Windows PowerShell 5.1 can silently exit without executing -File when
-    // spawned with DETACHED_PROCESS. CREATE_NO_WINDOW + unref avoids that
-    // failure while letting the helper outlive the Electron parent.
-    child=spawn(launcher,args,{cwd,env,detached:false,windowsHide:true,stdio:['ignore',log.fd,log.fd]});
-    child.once('error',error=>{launchError=error;});
-    child.once('exit',(code,signal)=>{exit={code,signal};});
-    const deadline=Date.now()+timeout;
-    while(Date.now()<deadline){
-      if(launchError)throw launchError;
-      if(exit)throw Error('Windows update helper stopped before becoming ready (exit '+exit.code+').');
-      const started=await fs.readFile(path.join(state,nonce+'.started'),'utf8').catch(()=>null);
-      if(started===nonce){
-        await fs.writeFile(path.join(state,nonce+'.commit'),nonce,{mode:0o600,flag:'wx'});
-        committed=true;child.unref();return;
-      }
-      await sleep(100);
-    }
-    throw Error('Windows update helper did not become ready. ShiroTerm was not closed.');
-  }finally{
-    await log.close();
-    if(child&&!committed){try{child.kill();}catch{}}
+    const result=await execute(launcher,['-NoProfile','-NonInteractive','-Command',bootstrap],
+      {cwd,env:bootstrapEnv,timeout:10000,windowsHide:true,maxBuffer:16384});
+    pid=Number(result.stdout.trim());
+    if(!Number.isSafeInteger(pid)||pid<1)throw Error('Invalid Windows update process identifier.');
+  }catch(error){
+    await fs.writeFile(path.join(state,nonce+'.launcher.log'),String(error.stderr||error.message),{mode:0o600}).catch(()=>{});
+    throw Error('Could not launch the Windows update helper. ShiroTerm was not closed.');
   }
+  const deadline=Date.now()+timeout;
+  while(Date.now()<deadline){
+    const started=await fs.readFile(path.join(state,nonce+'.started'),'utf8').catch(()=>null);
+    if(started===nonce){
+      await fs.writeFile(path.join(state,nonce+'.commit'),nonce,{mode:0o600,flag:'wx'});
+      return;
+    }
+    try{process.kill(pid,0);}catch(error){
+      if(error.code==='ESRCH')throw Error('Windows update helper stopped before becoming ready.');
+    }
+    await sleep(100);
+  }
+  throw Error('Windows update helper did not become ready. ShiroTerm was not closed.');
 }
 class Updater {
   constructor({app,dialog,Notification,getWindow,activeSessions}){
