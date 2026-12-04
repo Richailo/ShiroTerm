@@ -126,3 +126,29 @@ test('existing Next store receives legacy credential metadata without copying se
     fs.rmSync(temp,{recursive:true,force:true});
   }
 });
+
+test('stale host, credential and snippet editors cannot silently overwrite incoming sync',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiro-editor-cas-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const previous=process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA=dir;
+  let store;
+  try{store=new Store(path.join(dir,'data'));}
+  finally{if(previous===undefined)delete process.env.LOCALAPPDATA;else process.env.LOCALAPPDATA=previous;}
+  const host=store.saveHost({Id:'host',Host:'example.test',Name:'Initial'},null);
+  const credential=store.saveCredential({Id:'cred',Name:'Initial',User:'root'},null);
+  const snippet=store.saveSnippet({Id:'macro',Name:'Initial',Command:'echo ok'},null);
+  store.saveHost({...host,Name:'Remote'});
+  store.saveCredential({...credential,Name:'Remote'});
+  store.saveSnippet({...snippet,Name:'Remote'});
+  assert.throws(()=>store.saveHost({...host,Name:'Stale draft'},host),/changed on another device/);
+  assert.throws(()=>store.removeHost(host.Id,host),/changed on another device/);
+  assert.throws(()=>store.saveCredential({...credential,Name:'Stale draft'},credential),/changed on another device/);
+  assert.throws(()=>store.removeCredential(credential.Id,credential),/changed on another device/);
+  assert.throws(()=>store.saveSnippet({...snippet,Name:'Stale draft'},snippet),/changed on another device/);
+  assert.throws(()=>store.removeSnippet(snippet.Id,snippet),/changed on another device/);
+  const current=store.list();
+  assert.equal(current.Sessions[0].Name,'Remote');
+  assert.equal(current.Credentials[0].Name,'Remote');
+  assert.equal(current.Macros[0].Name,'Remote');
+});
