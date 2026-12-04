@@ -26,16 +26,24 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       setPassword('');
     }
   },[items,editingExisting,selected]);
-  const refreshInFlight=useRef(false);
-  const refreshVault=async(silent=false)=>{
-    if(refreshInFlight.current)return;
-    refreshInFlight.current=true;
-    try{
-      const status=await window.shiro.vaultStatus();
-      const rows=status.enabled&&status.connected?(await window.shiro.vaultItems()).items:[];
-      setVaultStatus(status);setVaultItems(rows);
-    }catch(error){setVaultStatus(null);setVaultItems([]);if(!silent)setError(explain(error));throw error;}
-    finally{refreshInFlight.current=false;}
+  const [vaultEnabled,setVaultEnabled]=useState<boolean|null>(null);
+  const [vaultLoadError,setVaultLoadError]=useState('');
+  const refreshInFlight=useRef<Promise<void>|null>(null);
+  const refreshVault=async()=>{
+    const previous=refreshInFlight.current;
+    const task=(async()=>{
+      if(previous)await previous.catch(()=>{});
+      let enabled:boolean|null=null;
+      try{
+        enabled=await window.shiro.vaultEnabled();setVaultEnabled(enabled);
+        if(!enabled){setVaultStatus(null);setVaultItems([]);setVaultLoadError('');return;}
+        const status=await window.shiro.vaultStatus();
+        const rows=status.enabled&&status.connected?(await window.shiro.vaultItems()).items:[];
+        setVaultStatus(status);setVaultItems(rows);setVaultEnabled(status.enabled===true);setVaultLoadError('');
+      }catch(error){setVaultEnabled(enabled);setVaultStatus(null);setVaultItems([]);setVaultLoadError(explain(error));throw error;}
+    })();
+    refreshInFlight.current=task;
+    try{await task;}finally{if(refreshInFlight.current===task)refreshInFlight.current=null;}
   };
   useEffect(()=>{
     void refreshVault().catch(()=>{});
@@ -102,9 +110,9 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     <div className="keychain-tabs" aria-label="Keychain sections">
       <button className="secondary-button" aria-pressed={tab==='credentials'} onClick={()=>setTab('credentials')}>Poświadczenia</button>
       <button className="secondary-button" aria-pressed={tab==='ssh'} onClick={()=>setTab('ssh')}>SSH Keys</button>
-      <button className="secondary-button" aria-pressed={tab==='vaultwarden'} onClick={()=>{setTab('vaultwarden');void refreshVault().catch(()=>{});}}>Vaultwarden{vaultStatus?.enabled?'':' · Off'}</button>
+      <button className="secondary-button" aria-pressed={tab==='vaultwarden'} onClick={()=>{setTab('vaultwarden');void refreshVault().catch(()=>{});}}>Vaultwarden{vaultEnabled?'':' · Off'}</button>
     </div>
-    {tab==='vaultwarden'?<VaultwardenManager status={vaultStatus} loadError={vaultStatus===null?error:''} items={vaultItems} credentials={items} refresh={()=>refreshVault()} onChange={onChange}/>:tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
+    {tab==='vaultwarden'?<VaultwardenManager status={vaultStatus} enabledPreference={vaultEnabled} loadError={vaultLoadError} items={vaultItems} credentials={items} refresh={()=>refreshVault()} onChange={onChange}/>:tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
       <aside className="keychain-list">
         <div className="keychain-list-title">Poświadczenia <span>{items.length}</span></div>
         {items.map(item=><button key={item.Id} className={'keychain-entry '+
@@ -150,11 +158,11 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
               onClick={()=>void save()}><Save size={16}/> Zapisz</button>
           </div>
           <details className="keychain-advanced">
-            <summary>Więcej opcji — notatki{vaultStatus?.enabled?' i Vaultwarden':''}</summary>
+            <summary>Więcej opcji — notatki{vaultEnabled?' i Vaultwarden':''}</summary>
             <div className="keychain-advanced-content">
-              {vaultStatus?.enabled&&<label>Powiązany wpis Vaultwarden
+              {vaultEnabled&&<label>Powiązany wpis Vaultwarden
                 <select value={selected.VaultItemId||''}
-                  disabled={!vaultStatus.connected}
+                  disabled={!vaultStatus?.connected}
                   onChange={e=>{
                     const item=vaultItems.find(v=>v.id===e.target.value);
                     if(item?.reprompt)return;
