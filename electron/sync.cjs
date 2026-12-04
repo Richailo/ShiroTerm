@@ -554,18 +554,56 @@ class SyncClient {
     this.saveBaseline();
     return {...this.status(),themePreferences:data.ThemePreferences||null};
   }
-  async vaultStatus(){
-    if(!this.token)return {configured:false,connected:false,server:this.endpoint,
-      account:'',lastSync:0,lastAttempt:0,lastError:'',expiresInSeconds:0,
-      itemCount:0,syncIntervalSeconds:300};
-    return this.request('GET','/v1/vault/status');
+  vaultEnabled(){
+    if(!this.token||!this.user||!this.endpoint||!this.store?.dir)return false;
+    try{
+      const saved=JSON.parse(fs.readFileSync(path.join(this.store.dir,'vaultwarden-integration.json'),'utf8'));
+      return saved.enabled===true&&saved.user===this.user&&saved.endpoint===this.endpoint;
+    }catch{return false;}
   }
-  async vaultSync(){this.requireLogin();return this.request('POST','/v1/vault/sync',{});}
-  async vaultItems(){this.requireLogin();return this.request('GET','/v1/vault/items');}
-  async vaultDisconnect(){this.requireLogin();return this.request('POST','/v1/vault/disconnect',{});}
-  async vaultPassword(itemId){this.requireLogin();const response=await this.request('POST','/v1/vault/password',{itemId});return response.password;}
-  async vaultCreateItem(input){this.requireLogin();return this.request('POST','/v1/vault/item/create',input);}
-  async vaultUpdateItem(input){this.requireLogin();return this.request('POST','/v1/vault/item/update',input);}
+  async setVaultEnabled(enabled){
+    this.requireLogin();
+    if(typeof enabled!=='boolean'||!this.store?.dir)throw Error('Invalid Vaultwarden integration preference.');
+    if(this.vaultOperations)throw Error('A Vaultwarden operation is in progress. Try again shortly.');
+    const scope={user:this.user,endpoint:this.endpoint,token:this.token,epoch:this.restoreEpoch};
+    if(enabled){
+      const features=await this.request('GET','/v1/capabilities');
+      if(features.vaultManagement!==1)throw Error('Upgrade ShiroTerm Sync Server to enable Vaultwarden management.');
+    }
+    if(this.token!==scope.token||this.user!==scope.user||this.endpoint!==scope.endpoint||this.restoreEpoch!==scope.epoch||
+       this.vaultOperations)throw Error('The active Sync account changed or a vault operation is running.');
+    const file=path.join(this.store.dir,'vaultwarden-integration.json'),temp=file+'.'+crypto.randomUUID()+'.tmp';
+    fs.mkdirSync(this.store.dir,{recursive:true});
+    try{
+      fs.writeFileSync(temp,JSON.stringify({enabled,user:scope.user,endpoint:scope.endpoint}),{mode:0o600,flag:'wx'});
+      fs.renameSync(temp,file);
+    }finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
+    return this.vaultEnabled();
+  }
+  async vaultRequest(method,resource,payload){
+    this.requireLogin();
+    if(!this.vaultEnabled())throw Error('Enable Vaultwarden integration in Keychain first.');
+    const token=this.token,user=this.user,endpoint=this.endpoint,epoch=this.restoreEpoch;
+    this.vaultOperations=(this.vaultOperations||0)+1;
+    try{
+      const result=await this.request(method,resource,payload);
+      if(this.token!==token||this.user!==user||this.endpoint!==endpoint||this.restoreEpoch!==epoch||!this.vaultEnabled())
+        throw Error('The active Vaultwarden account changed. Reopen the vault.');
+      return result;
+    }finally{this.vaultOperations--;}
+  }
+  async vaultStatus(){
+    if(!this.vaultEnabled())return {enabled:false,configured:false,connected:false,server:this.endpoint,
+      account:'',lastSync:0,lastAttempt:0,lastError:'',expiresInSeconds:0,itemCount:0,syncIntervalSeconds:300};
+    return {...await this.vaultRequest('GET','/v1/vault/status'),enabled:true};
+  }
+  async vaultSync(){return this.vaultRequest('POST','/v1/vault/sync',{});}
+  async vaultItems(){return this.vaultRequest('GET','/v1/vault/items');}
+  async vaultDisconnect(){return this.vaultRequest('POST','/v1/vault/disconnect',{});}
+  async vaultPassword(itemId,expectedUsername){const response=await this.vaultRequest('POST','/v1/vault/password',{itemId,expectedUsername});return response.password;}
+  async vaultCreateItem(input){return this.vaultRequest('POST','/v1/vault/item/create',input);}
+  async vaultUpdateItem(input){return this.vaultRequest('POST','/v1/vault/item/update',input);}
+  async vaultDeleteItem(input){return this.vaultRequest('POST','/v1/vault/item/delete',input);}
   async requireConnectionProtocol(data){
     if(profileSchema(data)<3)return;
     let response;
