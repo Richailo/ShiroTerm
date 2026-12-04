@@ -182,7 +182,7 @@ async function createService({config,tls,now=()=>Math.floor(Date.now()/1000),vau
       const session=auth.authenticate(req),user=session.username;
       if(session.kind==='browser'&&method!=='GET')auth.csrf(req,session);
       limits.take('device:'+session.hash,300,60000);
-      if(route==='/v1/capabilities'&&method==='GET')return json(res,200,{syncProtocol:5});
+      if(route==='/v1/capabilities'&&method==='GET')return json(res,200,{syncProtocol:5,vaultManagement:1});
       if(route==='/v1/auth/logout'&&method==='POST'){
         await body();db.run('DELETE FROM sessions WHERE hash=?',session.hash);return json(res,200,{signedOut:true});
       }
@@ -205,9 +205,10 @@ async function createService({config,tls,now=()=>Math.floor(Date.now()/1000),vau
       if(method==='POST'){
         if(route==='/v1/vault/sync'){await body();return json(res,200,await vault.refresh(user));}
         if(route==='/v1/vault/disconnect'){await body();return json(res,200,await vault.disconnect(user));}
-        if(route==='/v1/vault/password')return json(res,200,await vault.password(user,(await body()).itemId));
+        if(route==='/v1/vault/password'){const input=await body();return json(res,200,await vault.password(user,input.itemId,input.expectedUsername),{'Cache-Control':'no-store'});}
         if(route==='/v1/vault/item/create')return json(res,201,await vault.write(user,await body()));
         if(route==='/v1/vault/item/update')return json(res,200,await vault.write(user,await body(),true));
+        if(route==='/v1/vault/item/delete')return json(res,200,await vault.remove(user,await body()));
       }
       fail(404,'Endpoint not found');
     }catch(error){

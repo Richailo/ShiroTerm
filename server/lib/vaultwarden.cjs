@@ -9,7 +9,7 @@ const itemId=value=>{
   return value;
 };
 const metadata=item=>({id:item.id,name:item.name||'',username:item.login?.username||'',
-  revisionDate:item.revisionDate||'',organization:!!item.organizationId});
+  revisionDate:item.revisionDate||'',organization:!!item.organizationId,reprompt:!!item.reprompt});
 class Vaultwarden {
   constructor(config,{run=spawn,now=()=>Math.floor(Date.now()/1000)}={}){
     this.config=config;this.run=run;this.now=now;
@@ -105,31 +105,47 @@ class Vaultwarden {
     if(this.now()-session.lastSync>=300)await this.refreshUnlocked(user);
     return {items:session.items};
   });}
-  password(user,id){return this.locked(user,async()=>{
-    const session=this.require(user);
-    const item=this.json(await this.command(user,['get','item',itemId(id)],{session:session.key}));
+  password(user,id,expectedUsername){return this.locked(user,async()=>{
+    const session=this.require(user),validated=itemId(id);
+    await this.command(user,['sync'],{session:session.key});
+    const item=this.json(await this.command(user,['get','item',validated],{session:session.key}));
     if(item.type!==1||item.deletedDate)fail(404,'Login item not found');
+    if(item.reprompt)fail(403,'This item requires master-password confirmation. Open Vaultwarden directly.');
+    if(expectedUsername!==undefined&&item.login?.username!==expectedUsername)fail(409,'Vaultwarden username does not match the linked credential.');
     return {password:item.login?.password||''};
   });}
   write(user,input,update=false){return this.locked(user,async()=>{
     const session=this.require(user);
     const name=text(typeof input?.name==='string'?input.name.trim():input?.name,1,128,'item name');
     const loginUser=text(input?.username,1,128,'login username');
-    const password=text(input?.password,1,4096,'login password');
+    const password=update&&input?.password===undefined?undefined:text(input?.password,1,4096,'login password');
     let item={type:1,name,notes:null,favorite:false,organizationId:null,collectionIds:[],
       folderId:null,reprompt:0,login:{username:loginUser,password,totp:null,uris:[]}};
     if(update){
       await this.command(user,['sync'],{session:session.key});
       item=this.json(await this.command(user,['get','item',itemId(input.itemId)],{session:session.key}));
-      if(item.type!==1||item.organizationId||item.deletedDate)fail(403,'Only personal login items can be updated');
+      if(item.type!==1||item.organizationId||item.deletedDate||item.reprompt)fail(403,'Only personal login items without master-password confirmation can be updated');
       if(!input.expectedRevision||item.revisionDate!==input.expectedRevision)fail(409,'Vaultwarden item changed. Refresh it before saving.');
-      item={...item,name,login:{...item.login,username:loginUser,password},lastKnownRevisionDate:input.expectedRevision};
+      item={...item,name,login:{...item.login,username:loginUser,...(password===undefined?{}:{password})},lastKnownRevisionDate:input.expectedRevision};
     }
     // Encoded item JSON (including the password) is passed through stdin, never argv.
     const saved=this.json(await this.command(user,update?['edit','item',input.itemId]:['create','item'],
       {session:session.key,stdin:Buffer.from(JSON.stringify(item)).toString('base64')+'\n'}));
     await this.refreshUnlocked(user);
     return {id:saved.id,name:saved.name,revisionDate:saved.revisionDate};
+  });}
+  remove(user,input){return this.locked(user,async()=>{
+    const session=this.require(user),id=itemId(input?.itemId);
+    await this.command(user,['sync'],{session:session.key});
+    const item=this.json(await this.command(user,['get','item',id],{session:session.key}));
+    if(item.type!==1||item.organizationId||item.deletedDate||item.reprompt)
+      fail(403,'Only personal login items without master-password confirmation can be moved to trash');
+    if(!input.expectedRevision||item.revisionDate!==input.expectedRevision)
+      fail(409,'Vaultwarden item changed. Refresh it before deleting.');
+    // Bitwarden CLI defaults to soft delete; never use --permanent.
+    await this.command(user,['delete','item',id],{session:session.key});
+    await this.refreshUnlocked(user);
+    return {deleted:true,id};
   });}
   disconnect(user){return this.locked(user,async()=>{
     this.sessions.delete(user);

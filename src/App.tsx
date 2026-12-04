@@ -572,9 +572,9 @@ export default function App(){
     try{await window.shiro.removeHost(host.Id,host);onDeleted(host.Id);}
     catch(error){setNotice(error instanceof Error?error.message:String(error));}
   };
-  const needsPassword=(host:Host)=>{
+  const needsPassword=(host:Host,linkedVault=false)=>{
     const shared=profiles.Credentials.find(c=>c.Id===host.CredentialId);
-    return !host.KeyId&&!host.KeyFile&&!host.HasStoredPassword&&!shared?.HasStoredPassword;
+    return !host.KeyId&&!host.KeyFile&&!host.HasStoredPassword&&!shared?.HasStoredPassword&&!linkedVault;
   };
   const openAuthentication=(host:Host,replaceId?:string,reason?:string)=>{
     setAuthentication({host,replaceId,reason});
@@ -647,8 +647,10 @@ export default function App(){
     const needsKeyPassphrase=(id?:string)=>profiles.SshKeys?.some(key=>
       key.Id===id&&key.Protected&&!key.SyncPassphrase);
     const gateway=profiles.Sessions.find(item=>item.Id===host.JumpHost);
+    const linkedVault=!!profiles.Credentials.find(c=>c.Id===host.CredentialId)?.VaultItemId&&
+      await window.shiro.vaultEnabled().catch(()=>false);
     if((!password&&!keyPassphrase&&!jumpPassphrase&&
-      (needsPassword(host)||!(host.User||profiles.Credentials.find(c=>c.Id===host.CredentialId)?.User)))||
+      (needsPassword(host,linkedVault)||!(host.User||profiles.Credentials.find(c=>c.Id===host.CredentialId)?.User)))||
       (!keyPassphrase&&needsKeyPassphrase(host.KeyId))||
       (!jumpPassphrase&&needsKeyPassphrase(gateway?.KeyId))){
       openAuthentication(host,replaceId);

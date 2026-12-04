@@ -30,8 +30,8 @@ export interface SshKey {Id:string;Name:string;Algorithm:string;PublicKey:string
 export interface SshKeyInput {Name:string;synced:boolean;syncPassphrase:boolean;passphrase:string}
 export interface Profiles {Sessions:Host[];Folders:Folder[];Credentials:Credential[];Macros:Snippet[];
   SshKeys?:SshKey[];ConnectionPresets?:SerialPreset[];imported:boolean}
-export interface VaultServerStatus {configured:boolean;connected:boolean;server:string;account:string;lastSync:number;lastAttempt:number;lastError:string;expiresInSeconds:number;itemCount:number;syncIntervalSeconds:number}
-export interface VaultServerItem {id:string;name:string;username:string;revisionDate:string;organization:boolean}
+export interface VaultServerStatus {enabled?:boolean;configured:boolean;connected:boolean;server:string;account:string;lastSync:number;lastAttempt:number;lastError:string;expiresInSeconds:number;itemCount:number;syncIntervalSeconds:number}
+export interface VaultServerItem {id:string;name:string;username:string;revisionDate:string;organization:boolean;reprompt?:boolean}
 export interface VaultWriteResult {id:string;name:string;revisionDate:string}
 export interface ProfileVault {id:string;name:string;kind:'personal'|'private';revision:number;updated:number;created:number}
 export interface SyncVersion {revision:number;updated:number}
@@ -124,12 +124,15 @@ export interface ShiroBridge {
   syncResolveLocal(themes:import('./terminal-themes').TerminalThemePreferences):Promise<SyncStatus>;
   syncHistory():Promise<SyncVersion[]>;
   syncRestoreVersion(revision:number):Promise<SyncStatus>;
+  vaultEnabled():Promise<boolean>;
+  vaultSetEnabled(enabled:boolean):Promise<boolean>;
+  vaultDeleteItem(input:{itemId:string;expectedRevision:string}):Promise<{deleted:boolean;id:string}>;
   vaultStatus():Promise<VaultServerStatus>;
   vaultRefresh():Promise<VaultServerStatus>;
   vaultItems():Promise<{items:VaultServerItem[]}>;
   vaultDisconnect():Promise<VaultServerStatus>;
   vaultCreateItem(input:{name:string;username:string;password:string}):Promise<VaultWriteResult>;
-  vaultUpdateItem(input:{itemId:string;name:string;username:string;password:string;expectedRevision:string}):Promise<VaultWriteResult>;
+  vaultUpdateItem(input:{itemId:string;name:string;username:string;password?:string;expectedRevision:string}):Promise<VaultWriteResult>;
   saveHost(host:Host,expected?:Host|null):Promise<Host>;
   saveCredential(item:Credential,expected?:Credential|null):Promise<Credential>;
   removeCredential(id:string,expected?:Credential|null):Promise<boolean>;

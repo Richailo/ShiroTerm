@@ -1,3 +1,10 @@
+ShiroTerm 0.4.6 — Optional Vaultwarden manager
+
+- A dedicated Keychain → Vaultwarden tab, disabled by default per device and Sync account.
+- Browse and search logins, create personal logins, rename or update passwords, move personal logins to trash, and lock the server-side session.
+- Link a login to Keychain for SSH/SFTP without copying its password into the synchronized profile. Protected items cannot be automatically retrieved. Organization items are read-only.
+- Opt-out is local and blocks desktop Vaultwarden calls. Account changes invalidate pending responses. Requires Sync Server 0.3.4. Unlock still occurs through the trusted server console; the server can decrypt the unlocked vault, distinct from profile E2EE.
+
 ShiroTerm 0.4.5 — WinBox 4.5 AutoFill improvements
 
 - Recognize the Remember Password checkbox as well as Keep Password.

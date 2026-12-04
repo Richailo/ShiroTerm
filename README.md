@@ -330,3 +330,20 @@ masked login form with the exact address and username, Connect and Keep Password
 unchecked. It never simulates global typing or uses the clipboard or password
 arguments. If the form cannot be verified it refuses to submit. This does not
 protect against malware already running as the same user or a compromised WinBox.
+
+### Optional Vaultwarden manager
+
+Open **Keychain → Vaultwarden** and explicitly enable the integration. The
+preference is local to this desktop and the current Sync Server/account; it
+is off for new installations. Unlock Vaultwarden in the trusted Sync Server
+console, then refresh. Search, create, rename, update passwords and move
+personal login items to trash. Organization and master-password-reprompt
+items are read-only; protected items cannot be used for automatic password
+retrieval. Link a login to Keychain to use it for SSH/SFTP without copying its
+password into the ShiroTerm profile. Existing links remain when disabled.
+Disabling the integration stops desktop access but does not lock other devices;
+use **Lock** to lock the server's account-wide Vaultwarden session. This uses the
+existing server-side Bitwarden CLI: the trusted Sync Server can decrypt the
+unlocked Vaultwarden data. It is separate from ShiroTerm profile E2EE. Server
+management capability 1 is required. Deletion is a soft delete; revision checks
+reduce stale edits/deletes but cannot eliminate concurrent external CLI changes.
