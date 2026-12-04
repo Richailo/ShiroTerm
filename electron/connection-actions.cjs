@@ -2,7 +2,7 @@
 const {serialPath,winBoxPath}=require('./connection-profiles.cjs');
 const winbox=require('./winbox.cjs');
 
-function registerConnectionActions({ipcMain,dialog,shell,store,getWindow,getSerial,externalStarted}){
+function registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWindow,getSerial,externalStarted}){
   ipcMain.handle('connections:settings',()=>store.connectionSettings());
   ipcMain.handle('connections:save-settings',(_event,settings)=>store.saveConnectionSettings(settings));
   ipcMain.handle('serial:presets',()=>store.connectionPresets());
@@ -62,6 +62,21 @@ function registerConnectionActions({ipcMain,dialog,shell,store,getWindow,getSeri
     const result=await winbox.launch(candidate,winbox.launchArguments(host,credential,settings,candidate));
     externalStarted();
     return result;
+  });
+  ipcMain.handle('winbox:copy-password',(_event,id)=>{
+    const host=store.config.Sessions.find(row=>row.Id===id&&row.Protocol==='WINBOX');
+    if(!host)throw Error('WinBox host was not found.');
+    const password=store.passwordForHost(host);
+    if(!password)throw Error('No saved password for this WinBox host.');
+    clipboard.writeText(password);
+    // Clear only our clipboard entry. Passwords never enter the renderer, argv or logs.
+    const timer=setTimeout(()=>{try{if(clipboard.readText()===password)clipboard.clear();}catch{}},30000);
+    timer.unref?.();
+    return true;
+  });
+  ipcMain.handle('winbox:forget-password',(_event,id)=>{
+    if(!store.config.Sessions.some(row=>row.Id===id&&row.Protocol==='WINBOX'))throw Error('WinBox host was not found.');
+    store.savePassword(id,'');return true;
   });
   ipcMain.handle('winbox:webfig',(_event,id)=>{
     const host=store.config.Sessions.find(row=>row.Id===id);
