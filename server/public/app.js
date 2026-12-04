@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 let session={authenticated:false};
 let latestServerRelease='';
+let historyVersion=null,historyGeneration=0,vaultRefreshBusy=false,vaultListKey='';
 const pendingCode=new URL(location.href).searchParams.get('code')||'';
 if(location.search)history.replaceState(null,'','/console');
 function notice(message,error=false){$('notice').textContent=message;$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
@@ -36,7 +37,8 @@ function renderSession(){
   $('admin-panel').hidden=!session.admin;
   $('updates-panel').hidden=!session.admin;
   if(!session.authenticated){
-    for(const id of ['devices','users','vaults'])$(id).replaceChildren();
+    for(const id of ['devices','users','vaults','history-vault','vault-history'])$(id).replaceChildren();
+    $('history-current').textContent='';historyVersion=null;historyGeneration++;vaultListKey='';
     for(const input of document.querySelectorAll('input[type=password]'))input.value='';
   }
 }
@@ -50,11 +52,57 @@ async function refreshDevices(){
     }));
   if(!data.devices.length)empty($('devices'),'No desktops have been authorized yet.');
 }
-async function refreshVaults(){
-  const data=await api('/v1/profile-vaults');$('vaults').replaceChildren();
-  for(const vault of data.vaults)$('vaults').append(row(vault.name,
-    vault.revision?'Version '+vault.revision+' · '+new Date(vault.updated*1000).toLocaleString():'No backup uploaded yet'));
+async function refreshVaultHistory(){
+  const id=$('history-vault').value;
+  const user=session.user,generation=++historyGeneration;
+  if(!id){$('vault-history').replaceChildren();return;}
+  const data=await api('/console/api/vault-history?vault='+encodeURIComponent(id));
+  if(!session.authenticated||session.user!==user||generation!==historyGeneration||$('history-vault').value!==id)return;
+  historyVersion={id,revision:data.revision};
+  $('history-current').textContent=data.revision?'Current revision: '+data.revision:'No revisions yet';
+  $('vault-history').replaceChildren();
+  for(const item of data.versions){
+    const current=item.revision===data.revision;
+    const restored=item.kind==='restore'?' · restored from '+item.source_revision:'';
+    $('vault-history').append(row('Version '+item.revision+(current?' · Current':''),
+      new Date(item.updated*1000).toLocaleString()+' · '+item.actor+restored,
+      current?'':'Restore',async()=>{
+        if(!confirm('Restore version '+item.revision+'? A new encrypted revision will be created and unlocked desktops will reconcile it automatically.'))return;
+        try{
+          await api('/console/api/vault-restore',{vaultId:id,revision:item.revision,expected_revision:data.revision});
+          notice('Version restored as a new revision.');
+        }finally{await refreshVaults(true);}
+      }));
+  }
+  if(!data.versions.length)empty($('vault-history'),'No saved versions yet.');
 }
+async function refreshVaults(force=false){
+  if(vaultRefreshBusy)return;
+  vaultRefreshBusy=true;
+  const user=session.user;
+  try{
+    const data=await api('/v1/profile-vaults');
+    if(!session.authenticated||session.user!==user)return;
+    const key=JSON.stringify(data.vaults);
+    const select=$('history-vault'),previous=select.value;
+    if(key!==vaultListKey){
+      vaultListKey=key;$('vaults').replaceChildren();select.replaceChildren();
+      for(const vault of data.vaults){
+        $('vaults').append(row(vault.name,vault.revision?'Version '+vault.revision+' · '+new Date(vault.updated*1000).toLocaleString():'No saved version yet'));
+        const option=document.createElement('option');option.value=vault.id;option.textContent=vault.name;select.append(option);
+      }
+      if(data.vaults.some(v=>v.id===previous))select.value=previous;
+    }
+    const selected=data.vaults.find(v=>v.id===select.value);
+    if(force||!historyVersion||historyVersion.id!==selected?.id||historyVersion.revision!==selected?.revision)
+      await refreshVaultHistory();
+  }finally{vaultRefreshBusy=false;}
+}
+$('history-vault').addEventListener('change',()=>{
+  historyVersion=null;$('vault-history').replaceChildren();
+  void refreshVaultHistory().catch(error=>notice(error.message,true));
+});
+setInterval(()=>{if(session.authenticated)void refreshVaults().catch(()=>{});},3000);
 async function refreshVault(){
   const data=await api('/console/api/vault/status');
   $('vault-state').textContent=!data.configured?'Vaultwarden is optional and has not been enabled by this server’s administrator.':
