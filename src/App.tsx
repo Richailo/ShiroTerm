@@ -89,6 +89,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
   const [keyPassphrase,setKeyPassphrase]=useState('');
   const [jumpPassphrase,setJumpPassphrase]=useState('');
   const [remember,setRemember]=useState(false);
+  const [syncPassword,setSyncPassword]=useState(true);
   const [secretNotice,setSecretNotice]=useState('');
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
@@ -116,11 +117,14 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
     try{
       const updated=await window.shiro.saveHost({...draft,Name:draft.Name.trim()||draft.Host.trim()},baseRecord.current);
       let passwordVersion=draft.WinBoxPasswordVersion||'';
+      let sharedPasswordVersion=draft.PasswordVersion||'';
       if(draft.Protocol==='WINBOX'&&remember&&password)
         passwordVersion=await window.shiro.saveWinBoxPassword(updated.Id,password,passwordVersion,updated);
-      else if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password)
-        await window.shiro.savePassword(updated.Id,password);
-      const withSecret={...updated,...(draft.Protocol==='WINBOX'?{WinBoxPasswordVersion:passwordVersion}:{}),
+      else if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password){
+        if(syncPassword||sharedPasswordVersion)sharedPasswordVersion=await window.shiro.saveSyncedPassword('host',updated.Id,password,sharedPasswordVersion,updated);
+        else await window.shiro.savePassword(updated.Id,password);
+      }
+      const withSecret={...updated,PasswordVersion:sharedPasswordVersion,...(draft.Protocol==='WINBOX'?{WinBoxPasswordVersion:passwordVersion}:{}),
         HasStoredPassword:!!(draft.HasStoredPassword||
           (['SSH','SFTP','WINBOX'].includes(draft.Protocol)&&remember&&password))};
       const connectValues=[password,keyPassphrase,jumpPassphrase] as const;
@@ -249,7 +253,14 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
         <Field label="Password"><input type="password" value={password} autoComplete="off"
           onChange={e=>setPassword(e.target.value)} placeholder="Leave blank to use saved password"/></Field>
         <label className="check-row"><input type="checkbox" checked={remember}
-          onChange={e=>setRemember(e.target.checked)}/> Save encrypted password on this computer</label>
+          onChange={e=>setRemember(e.target.checked)}/> Save encrypted password</label>
+        {remember&&<label className="check-row"><input type="checkbox" checked={syncPassword||!!draft.PasswordVersion}
+          disabled={!!draft.PasswordVersion} onChange={e=>setSyncPassword(e.target.checked)}/> Sync password in this vault (end-to-end encrypted)</label>}
+        {!!draft.PasswordVersion&&draft.HasStoredPassword&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
+          if(!await confirmAction('Remove this password from all synchronized devices?','Forget password','Remove'))return;
+          try{const version=await window.shiro.saveSyncedPassword('host',draft.Id,'',draft.PasswordVersion||'',host);onSaved({...host,HasStoredPassword:false,PasswordVersion:version});}
+          catch(problem){setError(terminalInputError(problem));}
+        }}>Forget synchronized password</button>}
         <Field label="SSH key from Keychain">
           <select value={draft.KeyId||''} onChange={e=>set('KeyId',e.target.value)}>
             <option value="">Use local file or password</option>
@@ -547,7 +558,7 @@ export default function App(){
     try{
       const result=await window.shiro.saveHost({...host,Favorite:!host.Favorite},host);
       setProfiles(old=>({...old,Sessions:old.Sessions.map(h=>h.Id===result.Id?{...result,
-        HasStoredPassword:host.HasStoredPassword}:h)}));
+        HasStoredPassword:host.HasStoredPassword,PasswordVersion:host.PasswordVersion,WinBoxPasswordVersion:host.WinBoxPasswordVersion}:h)}));
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   };
   const deleteFromMenu=async(host:Host)=>{
@@ -643,14 +654,16 @@ export default function App(){
     const entry=authentication;
     if(!entry)return;
     let host=entry.host;
+    const originalPasswordVersion=host.PasswordVersion||'';
     if(values.username!==host.User||values.keyFile!==host.KeyFile||values.keyId!==(host.KeyId||'')){
       host={...await window.shiro.saveHost({
         ...host,User:values.username,KeyFile:values.keyFile,KeyId:values.keyId
       },host),HasStoredPassword:host.HasStoredPassword};
     }
     if(values.remember&&values.password){
-      await window.shiro.savePassword(host.Id,values.password);
-      host={...host,HasStoredPassword:true};
+      const version=values.syncPassword||originalPasswordVersion?await window.shiro.saveSyncedPassword('host',host.Id,values.password,originalPasswordVersion,host):'';
+      if(!values.syncPassword&&!originalPasswordVersion)await window.shiro.savePassword(host.Id,values.password);
+      host={...host,HasStoredPassword:true,PasswordVersion:version};
     }
     setProfiles(old=>({...old,Sessions:old.Sessions.map(h=>h.Id===host.Id?host:h)}));
     setAuthentication(null);
