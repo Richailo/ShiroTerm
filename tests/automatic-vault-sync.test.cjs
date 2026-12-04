@@ -147,3 +147,36 @@ test('manual action waits for in-flight sweep and prevents a second sweep',async
   assert.equal(manualRan,false);
   release();await sweep;assert.equal(await manual,true);assert.equal(manualRan,true);
 });
+
+test('unchanged vaults use metadata polling only; local and remote changes trigger reconciliation',async t=>{
+  const f=fixture(t),c=f.makeClient();
+  await c.unlockProfiles(phrase);
+  await c.autoSweep();
+  f.calls.length=0;
+  await c.autoSweep();
+  assert.deepEqual(f.calls,[['GET','/v1/profile-vaults']]);
+  f.configs.get('personal').Sessions.push({Id:'local',Name:'New local'});
+  await c.autoSweep();
+  assert.equal(f.states.get('personal').revision,2);
+  const remote=f.states.get('personal');
+  const content=c.decrypt(remote.blob);
+  content.Sessions.push({Id:'other',Name:'New remote'});
+  remote.blob=c.encrypt(content);remote.revision++;
+  const result=await c.autoSweep();
+  assert.equal(result.changedLocal,true);
+  assert.deepEqual(f.configs.get('personal').Sessions.map(x=>x.Id),['local','other']);
+});
+test('a remote historical restore is pulled without re-uploading the superseded data',async t=>{
+  const f=fixture(t),c=f.makeClient();
+  f.configs.get('personal').Sessions.push({Id:'original',Name:'Original'});
+  await c.unlockProfiles(phrase);
+  await c.autoSweep();
+  const old=clone(f.states.get('personal').blob);
+  f.configs.get('personal').Sessions.push({Id:'later',Name:'Later'});
+  await c.autoSweep();
+  const state=f.states.get('personal');assert.equal(state.revision,2);
+  state.blob=old;state.revision++;
+  await c.autoSweep();
+  assert.equal(state.revision,3);
+  assert.deepEqual(f.configs.get('personal').Sessions.map(x=>x.Id),['original']);
+});
