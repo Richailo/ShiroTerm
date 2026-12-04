@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useEffect,useState} from 'react';
 import {Cloud,ExternalLink,LogIn,LogOut,ShieldCheck,X} from 'lucide-react';
 import type {SyncStatus,ServerCertificate} from '../types';
@@ -91,7 +92,7 @@ export default function ServerConnection(){
     finally{setBusy(false);}
   };
   const logout=async()=>{
-    if(!confirm('Wylogować tę instalację ShiroTerm z serwera?'))return;
+    if(!await confirmAction('Wylogować tę instalację ShiroTerm z serwera?'))return;
     setBusy(true);setError('');setMessage('');
     try{
       setStatus(await window.shiro.syncLogout());setPairing(null);
@@ -110,7 +111,7 @@ export default function ServerConnection(){
     finally{setBusy(false);}
   };
   const removeCertificate=async()=>{
-    if(!confirm('Usunąć zapisany certyfikat tego serwera?'))return;
+    if(!await confirmAction('Usunąć zapisany certyfikat tego serwera?'))return;
     setBusy(true);setError('');setMessage('');
     try{await window.shiro.syncCertificateRemove({url});setCertificate(null);}
     catch(e){setError(explain(e));}
