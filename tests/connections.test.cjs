@@ -239,3 +239,21 @@ test('connection vault sync keeps local port and executable choices, and blocks 
   assert.equal(await winbox.verifyWindowsPublisher(expected,async()=>({stdout:JSON.stringify({Status:'NotSigned',Publisher:'CN=Mikrotikls'})})),false);
   assert.ok(winbox.candidatePaths('win32',{USERPROFILE:'C:\\Users\\Test'},'C:\\Users\\Test').includes('C:\\Users\\Test\\Downloads\\WinBox_Windows\\WinBox.exe'));
 });
+
+test('WinBox password actions use local encrypted storage and never return plaintext to the renderer',async()=>{
+  const {registerConnectionActions}=require('../electron/connection-actions.cjs');
+  const handlers=new Map(),fixturePassword='test-only-password';
+  const host={Id:'winbox-host',Protocol:'WINBOX'};
+  let value='',removed=false;
+  registerConnectionActions({ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},dialog:{},shell:{},
+    clipboard:{writeText:text=>{value=text;},readText:()=>value,clear:()=>{value='';}},
+    store:{config:{Sessions:[host]},passwordForHost:h=>{assert.equal(h,host);return fixturePassword;},
+      savePassword:(id,password)=>{assert.equal(id,host.Id);assert.equal(password,'');removed=true;}},
+    getWindow:()=>null,getSerial:()=>null,externalStarted:()=>{}});
+  const copy=handlers.get('winbox:copy-password'),forget=handlers.get('winbox:forget-password');
+  assert.equal(await copy(null,host.Id),true);
+  assert.equal(value,fixturePassword);
+  assert.throws(()=>copy(null,'missing'),/not found/);
+  assert.equal(await forget(null,host.Id),true);assert.ok(removed);
+  assert.throws(()=>forget(null,'missing'),/not found/);
+});
