@@ -11,7 +11,7 @@ using System.Windows.Automation;
 // after recognizing one exact login form in its newly launched process.
 internal static class SecureWinBox {
     private sealed class Form {
-        public AutomationElement Window, Host, User, Password, Connect;
+        public AutomationElement Window, Host, User, Password, Connect, Keep;
         public ValuePattern HostValue, UserValue, PasswordValue;
         public InvokePattern Invoke;
     }
@@ -46,6 +46,7 @@ internal static class SecureWinBox {
                 new PropertyCondition(AutomationElement.ProcessIdProperty,pid));
             var hosts=new List<AutomationElement>();var users=new List<AutomationElement>();
             var passwords=new List<AutomationElement>();var buttons=new List<AutomationElement>();
+            var keep=new List<AutomationElement>();
             foreach(AutomationElement e in elements) {
                 if(!SameProcess(e,pid))continue;
                 ControlType type=e.Current.ControlType;
@@ -56,15 +57,18 @@ internal static class SecureWinBox {
                     if(Exact(label,"Connect To","Connect to"))hosts.Add(e);
                     if(Exact(label,"Login","Username","User"))users.Add(e);
                 } else if(type==ControlType.Button && Exact(Label(e),"Connect"))buttons.Add(e);
+                else if(type==ControlType.CheckBox && Exact(Label(e),"Keep Password"))keep.Add(e);
             }
-            if(hosts.Count!=1||users.Count!=1||passwords.Count!=1||buttons.Count!=1)continue;
-            ValuePattern hv,uv,pv;object invoke;
+            if(hosts.Count!=1||users.Count!=1||passwords.Count!=1||buttons.Count!=1||keep.Count!=1)continue;
+            ValuePattern hv,uv,pv;object invoke,toggle;
             if(!Value(hosts[0],out hv)||!Value(users[0],out uv)||!Value(passwords[0],out pv)||
-               pv.Current.IsReadOnly||!buttons[0].TryGetCurrentPattern(InvokePattern.Pattern,out invoke))continue;
+               pv.Current.IsReadOnly||!buttons[0].TryGetCurrentPattern(InvokePattern.Pattern,out invoke)||
+               !keep[0].TryGetCurrentPattern(TogglePattern.Pattern,out toggle)||
+               ((TogglePattern)toggle).Current.ToggleState!=ToggleState.Off)continue;
             if(!String.Equals(hv.Current.Value,host,StringComparison.OrdinalIgnoreCase)||
                !String.Equals(uv.Current.Value,user,StringComparison.Ordinal))continue;
             if(found!=null)return null;
-            found=new Form{Window=window,Host=hosts[0],User=users[0],Password=passwords[0],Connect=buttons[0],
+            found=new Form{Window=window,Host=hosts[0],User=users[0],Password=passwords[0],Connect=buttons[0],Keep=keep[0],
               HostValue=hv,UserValue=uv,PasswordValue=pv,Invoke=(InvokePattern)invoke};
         }
         return found;
@@ -106,7 +110,7 @@ internal static class SecureWinBox {
                     if(!Identity(p,expected,ticks)||current==null||
                        !Automation.Compare(form.Window,current.Window)||
                        !Automation.Compare(form.Password,current.Password)||
-                       !Automation.Compare(form.Connect,current.Connect))return 3;
+                       !Automation.Compare(form.Connect,current.Connect)||!Automation.Compare(form.Keep,current.Keep))return 3;
                     string password=new UTF8Encoding(false,true).GetString(bytes);
                     current.PasswordValue.SetValue(password);
                     password=null;
@@ -115,7 +119,7 @@ internal static class SecureWinBox {
                     if(!Identity(p,expected,ticks)||verified==null||
                        !Automation.Compare(current.Window,verified.Window)||
                        !Automation.Compare(current.Password,verified.Password)||
-                       !Automation.Compare(current.Connect,verified.Connect))return 3;
+                       !Automation.Compare(current.Connect,verified.Connect)||!Automation.Compare(current.Keep,verified.Keep))return 3;
                     verified.Invoke.Invoke();
                     Console.WriteLine("SUBMITTED");return 0;
                 } finally {
