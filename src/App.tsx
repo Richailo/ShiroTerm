@@ -588,22 +588,23 @@ export default function App(){
       try{
         const opened=await window.shiro.openWinBox(host.Id);
         if(!opened.launched){setWinBoxHelp(true);setNotice('MikroTik WinBox was not found. Set its path under Connections.');return;}
-        setNotice(opened.autoFill==='submitted'?'WinBox sign-in submitted for '+opened.target+'.':opened.autoFill==='unsupported'||opened.autoFill==='unverified'?'Secure AutoFill: '+({
+        setNotice(opened.autoFill==='submitted'?'WinBox sign-in submitted for '+opened.target+'.':opened.autoFill==='unsupported'||opened.autoFill==='unverified'?'Secure AutoFill: '+(({
           'window-not-ready':'login window not ready',
           'masked-field-not-unique':'masked password field not uniquely accessible',
           'remember-control-not-unique':'remember password checkbox not uniquely accessible',
           'connect-control-not-unique':'Connect button not uniquely accessible',
           'identity-fields-not-unique':'address or login field not uniquely accessible',
           'unsupported-control-pattern':'WinBox controls do not support secure automation',
-          'remember-password-enabled':'uncheck remember password in WinBox',
+          'remember-password-enabled':'WinBox remembers this password; uncheck remember password to use the ShiroTerm vault without changing saved WinBox profiles',
           'connection-identity-mismatch':'address or login does not match',
           'multiple-login-forms':'multiple login forms detected',
+          'unexpected-password-field':'saved-list unlock or unidentified password field detected',
           'process-identity':'WinBox process identity changed',
           'automation-error':'Windows UI Automation failed',
           'no-saved-password':'no saved password for this host',
           'timeout':'login form verification timed out',
           'helper-exit':'automation helper ended without confirmation'
-        } as Record<string,string>)[opened.autoFillReason||'']+'. Complete sign-in manually.':opened.prefilled?'WinBox opened for '+opened.target+'. Complete sign-in in WinBox.':
+        } as Record<string,string>)[opened.autoFillReason||'']||'login form could not be verified')+'. Complete sign-in manually.':opened.prefilled?'WinBox opened for '+opened.target+'. Complete sign-in in WinBox.':
           'WinBox opened. Enter '+opened.target+(opened.username?' and username '+opened.username:'')+' in its login window.');
       }catch(problem){setWinBoxHelp(true);setNotice(terminalInputError(problem));}
       return;
