@@ -277,14 +277,16 @@ class Store {
     for(const row of this.config.ConnectionPresets||[])entries.set(row.Id,row);
     return [...entries.values()];
   }
-  saveConnectionPreset(value){
+  saveConnectionPreset(value,expected){
     const preset=normalizePreset(value);
+    assertUnchanged(this.connectionPresets().find(row=>row.Id===preset.Id),expected,normalizePreset);
     const rows=(this.config.ConnectionPresets||[]).filter(row=>row.Id!==preset.Id);
     if(rows.length>=300)throw Error('The vault contains the maximum number of serial presets.');
     this.commitConfig({...this.config,ConnectionPresets:[...rows,preset]});
     return preset;
   }
-  removeConnectionPreset(id){
+  removeConnectionPreset(id,expected){
+    assertUnchanged(this.connectionPresets().find(row=>row.Id===id),expected,normalizePreset);
     const rows=this.config.ConnectionPresets||[];
     if(rows.some(row=>row.Id===id))
       this.commitConfig({...this.config,ConnectionPresets:rows.filter(row=>row.Id!==id)});
