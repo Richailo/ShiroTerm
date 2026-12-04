@@ -25,6 +25,13 @@ with tarfile.open(archive,'r:gz') as t:
     for m in members:
         m.uid=0; m.gid=0; m.uname=''; m.gname=''; m.mode=0o755 if m.isdir() else 0o644
     t.extractall(dest,members=members,filter='data')
+# The worker deliberately runs with umask 077. Explicitly set modes after
+# extraction, including implicitly created parent directories. The entire
+# staging parent remains private until the validated app is renamed.
+for root,dirs,files in os.walk(os.path.join(dest,'app')):
+    os.chmod(root,0o755)
+    for name in files:
+        os.chmod(os.path.join(root,name),0o644)
 `;
 async function rootDirectory(value){
   if(typeof value!=='string'||!path.isAbsolute(value)||value===path.parse(value).root)throw Error('Dedicated absolute path required.');
