@@ -29,6 +29,9 @@ internal static class SecureWinBox {
             if (String.Equals(s,label,StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
+    private static bool IsRememberLabel(string label) {
+        return Exact(label,"Keep Password","Remember Password");
+    }
     private static bool Value(AutomationElement e,out ValuePattern result) {
         object pattern;
         result=null;
@@ -51,14 +54,18 @@ internal static class SecureWinBox {
             foreach(AutomationElement e in elements) {
                 if(!SameProcess(e,pid))continue;
                 ControlType type=e.Current.ControlType;
-                if(type==ControlType.Edit && e.Current.IsPassword) { passwords.Add(e); continue; }
+                if(e.Current.IsPassword) {
+                    if(type==ControlType.Edit && Exact(Label(e),"Password"))passwords.Add(e);
+                    else {reason="unexpected-password-field";return null;}
+                    continue;
+                }
                 if(type==ControlType.Edit || type==ControlType.ComboBox) {
                     if(e.Current.IsPassword)continue;
                     string label=Label(e);
                     if(Exact(label,"Connect To","Connect to"))hosts.Add(e);
                     if(Exact(label,"Login","Username","User"))users.Add(e);
                 } else if(type==ControlType.Button && Exact(Label(e),"Connect"))buttons.Add(e);
-                else if(type==ControlType.CheckBox && Exact(Label(e),"Keep Password","Remember Password"))keep.Add(e);
+                else if(type==ControlType.CheckBox && IsRememberLabel(Label(e)))keep.Add(e);
             }
             // No fallback based on coordinates, focus, or global keyboard input.
             if(passwords.Count!=1){reason="masked-field-not-unique";continue;}
@@ -88,9 +95,7 @@ internal static class SecureWinBox {
     [STAThread]
     public static int Main(string[] args) {
         if(args.Length==1 && args[0]=="--self-test") {
-            if(!Exact("remember password","Keep Password","Remember Password")||
-               !Exact("Keep Password","Keep Password","Remember Password")||
-               Exact("Show password","Keep Password","Remember Password"))return 7;
+            if(!IsRememberLabel("remember password")||!IsRememberLabel("Keep Password")||IsRememberLabel("Show password"))return 7;
             Console.WriteLine("WINBOX_AUTOFILL_LABELS_OK");return 0;
         }
         if(args.Length!=4)return 2;
@@ -107,7 +112,7 @@ internal static class SecureWinBox {
                     if(!Identity(p,expected,ticks)){Console.WriteLine("REFUSED process-identity");return 3;}
                     form=Locate(pid,args[2],args[3],out reason);
                     if(form!=null)break;
-                    if(reason=="remember-password-enabled"||reason=="multiple-login-forms")break;
+                    if(reason=="remember-password-enabled"||reason=="multiple-login-forms"||reason=="unexpected-password-field")break;
                     Thread.Sleep(100);
                 }
                 if(form==null){Console.WriteLine("REFUSED "+reason);return 4;}
