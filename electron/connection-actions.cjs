@@ -6,8 +6,8 @@ function registerConnectionActions({ipcMain,dialog,shell,store,getWindow,getSeri
   ipcMain.handle('connections:settings',()=>store.connectionSettings());
   ipcMain.handle('connections:save-settings',(_event,settings)=>store.saveConnectionSettings(settings));
   ipcMain.handle('serial:presets',()=>store.connectionPresets());
-  ipcMain.handle('serial:save-preset',(_event,preset)=>store.saveConnectionPreset(preset));
-  ipcMain.handle('serial:remove-preset',(_event,id)=>store.removeConnectionPreset(id));
+  ipcMain.handle('serial:save-preset',(_event,preset,expected)=>store.saveConnectionPreset(preset,expected));
+  ipcMain.handle('serial:remove-preset',(_event,id,expected)=>store.removeConnectionPreset(id,expected));
   ipcMain.handle('serial:ports',()=>getSerial().findPorts());
   ipcMain.handle('serial:connect',(_event,input)=>getSerial().connect(input));
   ipcMain.handle('serial:break',(_event,id)=>getSerial().sendBreak(id));
