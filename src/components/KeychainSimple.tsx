@@ -8,6 +8,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
 }){
   const [tab,setTab]=useState<'credentials'|'ssh'>('credentials');
   const [selected,setSelected]=useState<Credential|null>(null);
+  const baseRecord=useRef<Credential|null>(null);
   const [editingExisting,setEditingExisting]=useState(false);
   const [password,setPassword]=useState('');
   const [clearPassword,setClearPassword]=useState(false);
@@ -47,12 +48,12 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
   },[]);
   const open=(credential:Credential)=>{
     setEditingExisting(true);
-    setSelected({...credential});setPassword('');setClearPassword(false);
+    baseRecord.current={...credential};setSelected({...credential});setPassword('');setClearPassword(false);
     setVaultPassword('');setError('');setMessage('');
   };
   const create=()=>{
     setEditingExisting(false);
-    setSelected({Id:crypto.randomUUID(),Name:'',User:'',Notes:'',
+    baseRecord.current=null;setSelected({Id:crypto.randomUUID(),Name:'',User:'',Notes:'',
       VaultItemId:'',HasStoredPassword:false});
     setPassword('');setVaultPassword('');setClearPassword(false);
     setError('');setMessage('');
@@ -67,9 +68,10 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     setBusy(true);setError('');setMessage('');
     try{
       const value=await window.shiro.saveCredential({
-        ...selected,Name:selected.Name.trim(),User:selected.User.trim()});
+        ...selected,Name:selected.Name.trim(),User:selected.User.trim()},baseRecord.current);
       if(password||clearPassword)
         await window.shiro.saveCredentialPassword(value.Id,clearPassword?'':password);
+      baseRecord.current=value;
       await onChange();
       setSelected({...value,HasStoredPassword:clearPassword?false:
         !!password||value.HasStoredPassword});
@@ -82,7 +84,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     if(!selected||!confirm('Usunąć to poświadczenie i odłączyć je od hostów?'))return;
     setBusy(true);setError('');setMessage('');
     try{
-      await window.shiro.removeCredential(selected.Id);
+      await window.shiro.removeCredential(selected.Id,baseRecord.current);
       await onChange();
       setSelected(null);setEditingExisting(false);setPassword('');
       setMessage('Poświadczenie usunięte.');
@@ -108,8 +110,8 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       const result=linked?await window.shiro.vaultUpdateItem({
         ...body,itemId:linked.id,expectedRevision:linked.revisionDate}):
         await window.shiro.vaultCreateItem(body);
-      const saved=await window.shiro.saveCredential({...selected,VaultItemId:result.id});
-      await onChange();setSelected(saved);setVaultPassword('');
+      const saved=await window.shiro.saveCredential({...selected,VaultItemId:result.id},baseRecord.current);
+      baseRecord.current=saved;await onChange();setSelected(saved);setVaultPassword('');
       setVaultItems((await window.shiro.vaultItems()).items);
       setMessage('Hasło zapisane w Vaultwarden na serwerze.');
     }catch(error){setError(explain(error));}
