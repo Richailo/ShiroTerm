@@ -9,6 +9,7 @@ const {promisify}=require('node:util');
 const {once}=require('node:events');
 const crypto=require('node:crypto');
 const run=promisify(execFile);
+const {startWindowsHelper}=require('../electron/updater.cjs');
 const windows=process.platform==='win32';
 const windowsRoot=process.env.SystemRoot||'C:\\Windows';
 const program=windows?'ShiroTerm.exe':'ShiroTerm';
@@ -54,7 +55,7 @@ class TestApplication {
 
 for(const outcome of ['installed','rolled-back']){
   test('portable handoff '+outcome+' preserves the desktop profile',{timeout:25000},async t=>{
-    const root=await fs.mkdtemp(path.join(os.tmpdir(),'shiro-handoff-'));
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'shiro handoff '));
     t.after(async()=>{
       await new Promise(resolve=>setTimeout(resolve,2000));
       await fs.rm(root,{force:true,recursive:true});
@@ -84,11 +85,29 @@ for(const outcome of ['installed','rolled-back']){
       SHIRO_UPDATE_PREVIOUS:previous,SHIRO_UPDATE_EXE:program,SHIRO_UPDATE_NONCE:nonce,
       SHIRO_UPDATE_STATE:state,SHIRO_UPDATE_PROFILE:profile,SHIRO_UPDATE_PID:String(old.pid),
       SHIRO_TEST_MIGRATION:outcome==='rolled-back'?'fail':'pass'};
-    try{
-      await run(executable,args,{env,timeout:15000,windowsHide:true});
-      assert.equal(outcome,'installed');
-    }catch(error){
-      if(outcome==='installed'||error.code!==1)throw error;
+    if(windows){
+      // Exercise the real child lifecycle: a launcher exits immediately after
+      // the helper handshake, just as the Electron main process does.
+      const launcherSource=path.join(root,'launcher.cjs');
+      await fs.writeFile(launcherSource,`const {startWindowsHelper}=require(${JSON.stringify(path.resolve(__dirname,'../electron/updater.cjs'))});
+const env={...process.env,SHIRO_UPDATE_PID:String(process.pid)};
+startWindowsHelper(${JSON.stringify(executable)},${JSON.stringify(args)},{
+cwd:${JSON.stringify(root)},env,state:${JSON.stringify(state)},nonce:${JSON.stringify(nonce)},timeout:10000
+}).then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});`);
+      await run(process.execPath,[launcherSource],{env,timeout:15000,windowsHide:true});
+      assert.equal(await fs.readFile(path.join(state,nonce+'.started'),'utf8'),nonce);
+      assert.equal(await fs.readFile(path.join(state,nonce+'.commit'),'utf8'),nonce);
+      const deadline=Date.now()+15000;
+      while(Date.now()<deadline){
+        if(await fs.stat(path.join(state,nonce+'.result')).catch(()=>null))break;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      const log=await fs.readFile(path.join(state,nonce+'.log'),'utf8');
+      assert.match(log,/Update helper ready/);
+      assert.ok(await fs.stat(path.join(state,nonce+'.result')).catch(()=>null),'Helper did not finish: '+log);
+    }else{
+      try{await run(executable,args,{env,timeout:15000,windowsHide:true});assert.equal(outcome,'installed');}
+      catch(error){if(outcome==='installed'||error.code!==1)throw error;}
     }
     assert.equal(await fs.readFile(path.join(state,nonce+'.result'),'utf8'),outcome);
     assert.equal(await fs.readFile(path.join(install,'version'),'utf8'),outcome==='installed'?'new':'old');
@@ -100,3 +119,14 @@ for(const outcome of ['installed','rolled-back']){
       'Existing profile fixture');
   });
 }
+
+test('failed helper startup does not approve installation',{skip:!windows},async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'shiro failed helper '));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const nonce=crypto.randomBytes(16).toString('hex');
+  const script=path.join(root,'failed.ps1');await fs.writeFile(script,"Write-Error 'fixture startup failure'; exit 7");
+  const powershell=path.join(windowsRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  await assert.rejects(startWindowsHelper(powershell,['-File',script],{cwd:root,env:process.env,state:root,nonce,timeout:3000}),/stopped before becoming ready|did not become ready/);
+  assert.equal(await fs.stat(path.join(root,nonce+'.commit')).catch(()=>null),null);
+  assert.ok(await fs.stat(path.join(root,nonce+'.log')));
+});

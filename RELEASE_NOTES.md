@@ -1,3 +1,11 @@
+ShiroTerm 0.4.3 — Windows updater reliability
+
+- Fix Windows PowerShell silently exiting before running the update script when started with DETACHED_PROCESS.
+- Start the installer in an independent hidden process and require a readiness acknowledgement before closing ShiroTerm.
+- Preserve update diagnostics and report startup failures, successful installation and rollback.
+- Test installation and rollback after the launcher process actually exits, including paths with spaces.
+- Existing affected Windows installations may need a one-time manual installation of this release into their existing installation directory. The profile remains outside the installation directory.
+
 ShiroTerm 0.4.2 — WinBox discovery and encrypted password synchronization
 
 - Detect official MikroTik WinBox 3/4 on Windows from shortcuts, App Paths, PATH and common portable locations.
