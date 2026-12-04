@@ -86,7 +86,15 @@ for(const outcome of ['installed','rolled-back']){
       SHIRO_UPDATE_STATE:state,SHIRO_UPDATE_PROFILE:profile,SHIRO_UPDATE_PID:String(old.pid),
       SHIRO_TEST_MIGRATION:outcome==='rolled-back'?'fail':'pass'};
     if(windows){
-      await startWindowsHelper(executable,args,{cwd:root,env,state,nonce,timeout:10000});
+      // Exercise the real child lifecycle: a launcher exits immediately after
+      // the helper handshake, just as the Electron main process does.
+      const launcherSource=path.join(root,'launcher.cjs');
+      await fs.writeFile(launcherSource,`const {startWindowsHelper}=require(${JSON.stringify(path.resolve(__dirname,'../electron/updater.cjs'))});
+const env={...process.env,SHIRO_UPDATE_PID:String(process.pid)};
+startWindowsHelper(${JSON.stringify(executable)},${JSON.stringify(args)},{
+cwd:${JSON.stringify(root)},env,state:${JSON.stringify(state)},nonce:${JSON.stringify(nonce)},timeout:10000
+}).then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});`);
+      await run(process.execPath,[launcherSource],{env,timeout:15000,windowsHide:true});
       assert.equal(await fs.readFile(path.join(state,nonce+'.started'),'utf8'),nonce);
       assert.equal(await fs.readFile(path.join(state,nonce+'.commit'),'utf8'),nonce);
       const deadline=Date.now()+15000;
