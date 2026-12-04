@@ -147,6 +147,7 @@ class Store {
     return (this.config.WinBoxSecrets||[]).find(row=>row.Id===id);
   }
   saveWinBoxPassword(id,password,expectedVersion,expectedHost){
+    this.assertVault(expectedHost);
     const host=this.config.Sessions.find(row=>row.Id===id&&row.Protocol==='WINBOX');
     if(!host)throw Error('WinBox host was not found.');
     if(password)assertUnchanged(host,expectedHost,normalizeHost);
@@ -169,6 +170,10 @@ class Store {
       Version:row.Version,Password:this.safeStorage.decryptString(Buffer.from(row.Sealed,'base64'))
     }]));
   }
+  assertVault(expected){
+    if(expected?.LocalVaultId!==undefined&&expected.LocalVaultId!==this.activeVaultId)
+      throw Error('The active vault changed. Reopen this record in the correct vault.');
+  }
   passwordRecord(kind,id){
     return (this.config.SyncedPasswords||[]).find(row=>row.Id===kind+':'+id);
   }
@@ -178,6 +183,7 @@ class Store {
     return JSON.stringify(['host',row.Protocol,row.Host,row.Port,row.User||credential?.User||'',row.CredentialId||'']);
   }
   saveSyncedPassword(kind,id,password,expectedVersion,expected){
+    this.assertVault(expected);
     if(!['host','credential'].includes(kind))throw Error('Invalid password record type.');
     const row=(kind==='host'?this.config.Sessions:this.config.Credentials).find(r=>r.Id===id);
     if(!row||kind==='host'&&!['SSH','SFTP'].includes(row.Protocol))throw Error('Password record not found.');
@@ -191,6 +197,13 @@ class Store {
     const record={Id,Version,Binding,Present:password!=='',Sealed:this.safeStorage.encryptString(password).toString('base64')};
     this.commitConfig({...this.config,SyncedPasswords:[...(this.config.SyncedPasswords||[]).filter(r=>r.Id!==Id),record]});
     return Version;
+  }
+  promoteLocalPassword(kind,id,expected){
+    this.assertVault(expected);
+    if(!['host','credential'].includes(kind)||this.passwordRecord(kind,id))throw Error('This password is already managed by sync.');
+    const password=this.readPassword(kind==='credential'?'credential:'+id:id);
+    if(!password)throw Error('No local password to synchronize.');
+    return this.saveSyncedPassword(kind,id,password,'',expected);
   }
   snapshotPasswords(){
     if(this.config.SyncedPasswords===undefined)return null;
@@ -214,11 +227,11 @@ class Store {
     delete result.SyncedPasswords;
     result.Credentials=result.Credentials.map(c=>{
       const record=this.passwordRecord('credential',c.Id);
-      return {...c,HasStoredPassword:record?record.Present:!!this.secrets['credential:'+c.Id],PasswordVersion:record?.Version||''};
+      return {...c,LocalVaultId:this.activeVaultId,HasStoredPassword:record?record.Present:!!this.secrets['credential:'+c.Id],PasswordVersion:record?.Version||''};
     });
     result.Sessions=result.Sessions.map(h=>{
       const record=this.passwordRecord('host',h.Id);
-      return {...h,HasStoredPassword:record?record.Present:!!this.secrets[h.Id]||!!this.winBoxSecret(h.Id),
+      return {...h,LocalVaultId:this.activeVaultId,HasStoredPassword:record?record.Present:!!this.secrets[h.Id]||!!this.winBoxSecret(h.Id),
         PasswordVersion:record?.Version||'',
         ...(h.Protocol==='WINBOX'?{WinBoxPasswordVersion:this.winBoxSecret(h.Id)?.Version||''}:{})};
     });
@@ -412,6 +425,7 @@ class Store {
     return this.connectionPresets();
   }
   saveCredential(raw,expected) {
+    this.assertVault(expected);this.assertVault(raw);
     const item=normalizeCredential(raw);
     const index=this.config.Credentials.findIndex(c=>c.Id===item.Id);
     assertUnchanged(this.config.Credentials[index],expected,normalizeCredential);
@@ -426,6 +440,7 @@ class Store {
     return this.list().Credentials.find(c=>c.Id===item.Id);
   }
   removeCredential(id,expected) {
+    this.assertVault(expected);
     assertUnchanged(this.config.Credentials.find(c=>c.Id===id),expected,normalizeCredential);
     if(typeof id!=='string'||!id||id.length>100)throw new Error('Invalid credential ID');
     if(expected?.PasswordVersion!==undefined&&expected.PasswordVersion!==(this.passwordRecord('credential',id)?.Version||''))
@@ -463,6 +478,7 @@ class Store {
     return '';
   }
   saveHost(raw,expected) {
+    this.assertVault(expected);this.assertVault(raw);
     const item=normalizeHost(raw);
     const i=this.config.Sessions.findIndex(x=>x.Id===item.Id);
     assertUnchanged(this.config.Sessions[i],expected,normalizeHost);
@@ -480,7 +496,7 @@ class Store {
     if(i>=0)Sessions[i]=item;
     else Sessions.push(item);
     this.commitConfig({...this.config,Sessions});
-    return item;
+    return {...item,LocalVaultId:this.activeVaultId};
   }
   saveHostDetection(id,result){
     const host=this.config.Sessions.find(h=>h.Id===id);
@@ -493,6 +509,7 @@ class Store {
     return host;
   }
   removeHost(id,expected) {
+    this.assertVault(expected);
     assertUnchanged(this.config.Sessions.find(h=>h.Id===id),expected,normalizeHost);
     if(expected!==undefined&&expected?.WinBoxPasswordVersion!==undefined&&expected.WinBoxPasswordVersion!==(this.winBoxSecret(id)?.Version||''))
       throw Error('The saved password changed on another device. Reopen this host.');
