@@ -73,7 +73,7 @@ app.whenReady().then(()=>{
   registerUpdates(ipcMain,updater);
   void updater.init().catch(()=>{});
   registerSshKeys({ipcMain,dialog,clipboard,getWindow:()=>win,store,getConnections:()=>connections});
-  registerConnectionActions({ipcMain,dialog,shell,store,getWindow:()=>win,getSerial:()=>serial,
+  registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWindow:()=>win,getSerial:()=>serial,
     externalStarted:()=>{launchedExternal=true;}});
   sync=new SyncClient(store);
   sync.onRestored=state=>{
