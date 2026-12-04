@@ -222,6 +222,14 @@ const {chromium}=require('playwright-core');
       assert.equal(await page.evaluate(()=>window.__savedHost?.Favorite),false,
         'Context menu must update favorites in saved profiles');
       await firstHost.click({button:'right'});
+      await page.getByRole('menuitem',{name:'Delete host'}).click();
+      const deleteDialog=page.locator('dialog.shiro-dialog');
+      await deleteDialog.getByRole('heading',{name:'Delete host'}).waitFor();
+      assert.equal(await deleteDialog.locator('button:focus').textContent(),'Cancel');
+      await page.keyboard.press('Escape');
+      await deleteDialog.waitFor({state:'hidden'});
+      await firstHost.waitFor();
+      await firstHost.click({button:'right'});
       await page.getByRole('menuitem',{name:/Edit host/}).click();
       assert.equal(await page.locator('.host-inspector.open').count(),1,
         'Context menu Edit must open Host Details');
