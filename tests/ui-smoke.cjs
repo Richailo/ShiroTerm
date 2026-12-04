@@ -61,7 +61,8 @@ const {chromium}=require('playwright-core');
           saveHost:async host=>{window.__savedHost=host;return host;},removeHost:async()=>true,
           saveCredential:async item=>item,removeCredential:async()=>true,
           saveCredentialPassword:async()=>true,
-          savePassword:async(id,password)=>{window.__winboxPasswordSaved={id,matched:password==='fixture-winbox-password'};return true;},
+          savePassword:async()=>true,
+          saveWinBoxPassword:async(id,password)=>{window.__winboxPasswordSaved={id,matched:password==='fixture-winbox-password'};return 'fixture-version';},
           selectKey:async()=>'C:\\fixture\\authorized-client.key',
           openRdp:async id=>{
             window.__openedRdp=id;
@@ -824,9 +825,9 @@ const {chromium}=require('playwright-core');
       await page.locator('.title-tabs .title-tab-home').click();
       await page.locator('.host-card').filter({hasText:'Production gateway'}).getByRole('button',{name:'Edit Production gateway'}).click();
       const inspector=page.locator('.host-inspector');
-      await inspector.getByLabel('Protocol',{exact:true}).selectOption('WINBOX');
+      await inspector.locator('select').filter({has:page.locator('option[value="WINBOX"]')}).selectOption('WINBOX');
       await inspector.getByLabel('Password',{exact:true}).fill('fixture-winbox-password');
-      await inspector.getByLabel('Keep password on this computer (encrypted)').check();
+      await inspector.getByLabel('Save encrypted password and sync with my other devices').check();
       await inspector.getByRole('button',{name:'Save',exact:true}).click();
       await page.waitForFunction(()=>window.__winboxPasswordSaved?.matched===true);
       assert.equal(await page.evaluate(()=>window.__winboxPasswordSaved.id),'test-0');
