@@ -1,5 +1,7 @@
 {
   "mode": "native-systemd",
+  "autoCheckHours": 6,
+  "lockDir": "/run/shiroterm-updater",
   "installDir": "/opt/shiroterm-native/app",
   "dataDir": "/var/lib/shiroterm-native/data",
   "service": "shiroterm-sync.service",
