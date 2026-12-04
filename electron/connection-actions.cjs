@@ -74,9 +74,11 @@ function registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWind
     timer.unref?.();
     return true;
   });
-  ipcMain.handle('winbox:forget-password',(_event,id)=>{
+  ipcMain.handle('winbox:save-password',(_event,id,password,expectedVersion)=>store.saveWinBoxPassword(id,password,expectedVersion));
+  ipcMain.handle('winbox:forget-password',(_event,id,expectedVersion)=>{
     if(!store.config.Sessions.some(row=>row.Id===id&&row.Protocol==='WINBOX'))throw Error('WinBox host was not found.');
-    store.savePassword(id,'');return true;
+    store.saveWinBoxPassword(id,'',expectedVersion);
+    if(store.readPassword(id))store.savePassword(id,'');return true;
   });
   ipcMain.handle('winbox:webfig',(_event,id)=>{
     const host=store.config.Sessions.find(row=>row.Id===id);
