@@ -8,6 +8,7 @@ const {promisify}=require('node:util');
 const {setTimeout:delay}=require('node:timers/promises');
 const {checkRelease,compareVersions,downloadPackage,parseVersion}=require('./lib/releases.cjs');
 const {extractUpdate,isChild}=require('./lib/update-archive.cjs');
+const {nativeAdapter}=require('./lib/native-update.cjs');
 const exec=promisify(execFile);
 const digest=/^ghcr\.io\/richailo\/shiroterm-server@sha256:[0-9a-f]{64}$/;
 const unit=/^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,80}\.service$/;
@@ -199,7 +200,8 @@ async function main(filename){
     let latest='',notes='';
     try{
       const adapter=config.mode==='docker'?await dockerAdapter(config):
-        config.mode==='python-systemd'?await systemdAdapter(config):null;
+        config.mode==='python-systemd'?await systemdAdapter(config):
+        config.mode==='native-systemd'?await nativeAdapter(config,{retryHealth}):null;
       if(!adapter)throw Error('Unknown deployment mode.');
       const current=await adapter.read();
       parseVersion(current.version);
@@ -212,7 +214,7 @@ async function main(filename){
         return;
       }
       const nextProtocol=release.manifest.syncProtocol;
-      if(nextProtocol<(current.syncProtocol||1)||nextProtocol>3)
+      if(nextProtocol<(current.syncProtocol||1)||nextProtocol>4)
         throw Error('Update protocol is incompatible with the installed updater.');
       if(request.command==='check'){
         await publish({phase:'available',latest,notes,nextProtocol});
