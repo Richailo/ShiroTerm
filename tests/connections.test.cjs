@@ -221,3 +221,21 @@ test('connection vault sync keeps local port and executable choices, and blocks 
   first.request=async(method,uri)=>uri==='/v1/capabilities'?{syncProtocol:2}:db.snapshot('tester','personal');
   await assert.rejects(first.upload(true),/Upgrade ShiroTerm Sync Server/);
 });
+
+ test('Windows WinBox discovery accepts shortcut paths and never executes them for version probing',async()=>{
+  const expected='R:\\Windows\\Apps\\WinBox_Windows\\WinBox.exe';
+  const discovered=await winbox.windowsDiscovery(async(_exe,args)=>{
+    assert.equal(args[2],'-Command');assert.match(args[3],/CreateShortcut/);
+    assert.match(args[3],/TargetPath/);
+    return {stdout:JSON.stringify([expected,'relative.exe',null])};
+  },{SystemRoot:'C:\\Windows'});
+  assert.deepEqual(discovered,[expected]);
+  const supported=await winbox.capabilities(expected,{platform:'win32',run:async(exe,args)=>{
+    assert.match(exe,/powershell.exe$/i);assert.equal(args[2],'-Command');
+    return {stdout:JSON.stringify({ProductName:'WinBox',ProductVersion:'4.5'})};
+  }});
+  assert.deepEqual(supported,{version:'4.5',arguments:true,workspace:true});
+  assert.equal(await winbox.verifyWindowsPublisher(expected,async()=>({stdout:JSON.stringify({Status:'Valid',Publisher:'CN=Mikrotikls'})})),true);
+  assert.equal(await winbox.verifyWindowsPublisher(expected,async()=>({stdout:JSON.stringify({Status:'NotSigned',Publisher:'CN=Mikrotikls'})})),false);
+  assert.ok(winbox.candidatePaths('win32',{USERPROFILE:'C:\\Users\\Test'},'C:\\Users\\Test').includes('C:\\Users\\Test\\Downloads\\WinBox_Windows\\WinBox.exe'));
+});
