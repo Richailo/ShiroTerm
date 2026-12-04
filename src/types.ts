@@ -8,7 +8,7 @@ export interface Host {
   DetectedPlatform?:string;DetectedRole?:string;DetectedVersion?:string;
   DetectedAt?:string;PlatformOverride?:string;
   Serial?:SerialOptions;SerialPort?:string;SerialIdentity?:string;
-  WinBoxPath?:string;WinBoxWorkspace?:string;DeviceId?:string;WinBoxPasswordVersion?:string;PasswordVersion?:string;
+  WinBoxPath?:string;WinBoxWorkspace?:string;DeviceId?:string;WinBoxPasswordVersion?:string;PasswordVersion?:string;LocalVaultId?:string;
   WebFig?:''|'https'|'http';WebFigPort?:number;
 }
 export interface SerialOptions {BaudRate:number;DataBits:number;StopBits:number;
@@ -22,7 +22,7 @@ export interface WinBoxInfo {executable:string;version:string;arguments:boolean;
 export type WinBoxLaunch={launched:false;download:string}|{launched:true;pid:number;target:string;username:string;
   prefilled:boolean;workspaceApplied:boolean;version:string;autoFill?:'submitted'|'unsupported'|'disabled'|'unverified'}
 export interface Folder {Id:string;Name:string;ParentId:string}
-export interface Credential {Id:string;Name:string;User:string;Notes:string;VaultItemId?:string;HasStoredPassword?:boolean;PasswordVersion?:string}
+export interface Credential {Id:string;Name:string;User:string;Notes:string;VaultItemId?:string;HasStoredPassword?:boolean;PasswordVersion?:string;LocalVaultId?:string}
 export interface Snippet {Id:string;Name:string;Command:string}
 export interface KnownHost {id:string;hash:string;verifiedAt:string}
 export interface SshKey {Id:string;Name:string;Algorithm:string;PublicKey:string;Fingerprint:string;
@@ -143,6 +143,7 @@ export interface ShiroBridge {
   copyText(text:string):Promise<boolean>;
   readClipboard():Promise<string>;
   removeHost(id:string,expected?:Host|null):Promise<boolean>;
+  promoteLocalPassword(kind:'host'|'credential',id:string,expected:Host|Credential):Promise<string>;
   saveSyncedPassword(kind:'host'|'credential',id:string,password:string,version:string,expected:Host|Credential):Promise<string>;
   savePassword(id:string,pw:string):Promise<boolean>;
   selectKey():Promise<string>;
