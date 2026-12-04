@@ -46,9 +46,10 @@ async function nativeAdapter(config,{retryHealth,run=exec}={}){
   const data=await rootDirectory(config.dataDir);
   const parent=path.dirname(install);
   const relation=path.relative(install,data),reverse=path.relative(data,install);
-  if(!relation||!relation.startsWith('..'+path.sep)&&relation!=='..'||!reverse.startsWith('..'+path.sep)&&reverse!=='..'||
+  if(!relation||(!path.isAbsolute(relation)&&!relation.startsWith('..'+path.sep)&&relation!=='..')||(!path.isAbsolute(reverse)&&!reverse.startsWith('..'+path.sep)&&reverse!=='..')||
      !unit.test(config.service))throw Error('Application and data paths must be separate.');
   await trusted(parent);await trusted(install);await trusted(path.dirname(data));await trusted(config.healthCa);
+  if(path.dirname(data)==='/var/lib'||path.dirname(data)==='/var'||path.dirname(data)==='/')throw Error('Use a dedicated root-owned parent for native data and rollback.');
   const uri=new URL(config.healthUrl);
   if(uri.protocol!=='https:'||uri.pathname!=='/healthz'||uri.username||uri.password||uri.search||uri.hash)
     throw Error('A fixed HTTPS health endpoint is required.');
@@ -75,7 +76,12 @@ async function nativeAdapter(config,{retryHealth,run=exec}={}){
     let stopped=false,moved=false,installed=false,backedUp=false;
     try{
       await control('stop');stopped=true;
-      await run('/bin/cp',['-a','--',data,backup],{timeout:600000});backedUp=true;
+      await run('/bin/cp',['-a','--',data,backup],{timeout:600000});
+      const database=path.join(backup,'shiroterm.sqlite');
+      const stat=await fs.lstat(database);
+      if(!stat.isFile()||stat.isSymbolicLink())throw Error('Invalid SQLite backup.');
+      await run('/usr/bin/python3',['-c',"import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); assert c.execute('pragma integrity_check').fetchone()==('ok',); assert not c.execute('pragma foreign_key_check').fetchall(); c.close()",database],{timeout:120000});
+      backedUp=true;
       await fs.rename(install,previous);moved=true;
       await fs.rename(next,install);installed=true;
       await control('start');
