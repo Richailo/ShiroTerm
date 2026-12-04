@@ -20,8 +20,8 @@ const names:Record<string,string>={
 };
 export const PLATFORM_OPTIONS=Object.entries(names);
 export const platformFor=(host:Host)=>
-  host.PlatformOverride||host.DetectedPlatform||
-  (host.Protocol==='RDP'?'windows':'unknown');
+  host.PlatformOverride||(host.Protocol==='WINBOX'?'routeros':host.DetectedPlatform)||
+  (host.Protocol==='WINBOX'?'routeros':host.Protocol==='RDP'?'windows':'unknown');
 export const platformName=(id:string)=>names[id]||'Unknown system';
 type Logo={path:string;hex:string};
 const logos:Record<string,Logo>={
@@ -37,7 +37,7 @@ const logos:Record<string,Logo>={
 // Accent colors are tuned for white SVGs and dark/light ShiroTerm themes.
 export const PLATFORM_BACKGROUNDS:Record<string,string>={
   proxmox:'#c35400',truenas:'#08779b',pfsense:'#334b89',
-  opnsense:'#c94017',openwrt:'#007eaa',routeros:'#46566c',
+  opnsense:'#c94017',openwrt:'#007eaa',routeros:'#a42e40',
   synology:'#616c78',qnap:'#173d7d',unraid:'#bd4112',esxi:'#526a79',
   ubuntu:'#cb4517',debian:'#a81d33',fedora:'#3378aa',rocky:'#087b59',
   alma:'#365d9a',centos:'#51408b',rhel:'#c32929',arch:'#1473a3',
