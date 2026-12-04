@@ -71,7 +71,8 @@ internal static class SecureWinBox {
     }
     private static bool Identity(Process process,string expected,long startTicks) {
         return !process.HasExited && process.SessionId==Process.GetCurrentProcess().SessionId &&
-            process.StartTime.ToUniversalTime().Ticks==startTicks &&
+            process.StartTime.ToUniversalTime().Ticks>=startTicks &&
+            process.StartTime.ToUniversalTime().Ticks<=DateTime.UtcNow.Ticks &&
             String.Equals(Path.GetFullPath(process.MainModule.FileName),Path.GetFullPath(expected),StringComparison.OrdinalIgnoreCase);
     }
     [STAThread]
