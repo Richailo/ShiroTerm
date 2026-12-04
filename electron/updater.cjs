@@ -28,6 +28,33 @@ async function writeJson(filename,data){
     await fs.rename(temporary,filename);
   }finally{await fs.rm(temporary,{force:true});}
 }
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// The process 'spawn' event only proves CreateProcess succeeded. Wait until
+// PowerShell has actually entered the helper, before allowing Electron to exit.
+async function startWindowsHelper(launcher,args,{cwd,env,state,nonce,timeout=20000}){
+  const log=await fs.open(path.join(state,nonce+'.log'),'wx',0o600);
+  let child,exit,launchError,committed=false;
+  try{
+    child=spawn(launcher,args,{cwd,env,detached:true,windowsHide:true,stdio:['ignore',log.fd,log.fd]});
+    child.once('error',error=>{launchError=error;});
+    child.once('exit',(code,signal)=>{exit={code,signal};});
+    const deadline=Date.now()+timeout;
+    while(Date.now()<deadline){
+      if(launchError)throw launchError;
+      if(exit)throw Error('Windows update helper stopped before becoming ready (exit '+exit.code+').');
+      const started=await fs.readFile(path.join(state,nonce+'.started'),'utf8').catch(()=>null);
+      if(started===nonce){
+        await fs.writeFile(path.join(state,nonce+'.commit'),nonce,{mode:0o600,flag:'wx'});
+        committed=true;child.unref();return;
+      }
+      await sleep(100);
+    }
+    throw Error('Windows update helper did not become ready. ShiroTerm was not closed.');
+  }finally{
+    await log.close();
+    if(child&&!committed){try{child.kill();}catch{}}
+  }
+}
 class Updater {
   constructor({app,dialog,Notification,getWindow,activeSessions}){
     Object.assign(this,{app,dialog,Notification,getWindow,activeSessions});
@@ -40,12 +67,12 @@ class Updater {
     this.installDir=process.platform==='darwin'?
       path.resolve(process.execPath,'../../..'):path.dirname(process.execPath);
     this.target=installTarget(process.platform);
-    this.phase='idle';this.error='';this.progress=null;this.release=null;this.stage=null;
+    this.phase='idle';this.error='';this.lastInstallError='';this.progress=null;this.release=null;this.stage=null;
     this.installing=false;this.publicKey=null;
     this.installType=process.platform==='linux'&&this.installDir==='/opt/shiroterm'?'debian-package':'portable';
   }
   status(){
-    return {phase:this.phase,error:this.error,current:this.version,latest:this.release?.manifest.version||'',
+    return {phase:this.phase,error:this.error||this.lastInstallError,current:this.version,latest:this.release?.manifest.version||'',
       notes:this.release?.manifest.notes||'',size:this.release?.artifact.size||0,
       progress:this.progress,preferences:this.preferences,supported:!!this.app.isPackaged&&!!this.program&&!!this.publicKey,
       installType:this.installType,target:this.target};
@@ -72,11 +99,20 @@ class Updater {
     if(pending){
       try{
         const result=await fs.readFile(path.join(this.directory,pending.nonce+'.result'),'utf8');
-        if(result==='rolled-back'){
-          this.phase='error';this.error='The previous update failed its startup check. ShiroTerm restored the prior version.';
+        if(result!=='installed'||pending.version!==this.version){
+          this.lastInstallError=result==='rolled-back'?'The previous update failed; the prior version was restored.':
+            result==='rollback-failed'?'The previous update could not be rolled back completely. Use the retained backup.':
+            'The previous update did not install the requested version.';
+          this.lastInstallError+=' Log: '+pending.nonce+'.log in desktop-updates.';
         }
         await fs.rm(this.pendingPath,{force:true});
-      }catch{}
+      }catch{
+        const started=await fs.readFile(path.join(this.directory,pending.nonce+'.started'),'utf8').catch(()=>null);
+        const healthy=process.argv.includes('--shiro-update-health')&&pending.version===this.version;
+        if(!healthy&&this.version!==pending.version){
+          this.lastInstallError='The previous update has not completed. If the application remains unchanged, see '+pending.nonce+'.log in desktop-updates.';
+        }
+      }
     }
     if(!this.status().supported)return;
     if(this.preferences.checkOnStartup)
@@ -205,17 +241,21 @@ class Updater {
         SHIRO_UPDATE_PREVIOUS:previous,SHIRO_UPDATE_EXE:this.program,SHIRO_UPDATE_NONCE:nonce,
         SHIRO_UPDATE_STATE:this.directory,SHIRO_UPDATE_PID:String(process.pid),
         SHIRO_UPDATE_PROFILE:this.app.getPath('userData')};
+      // Do not accidentally start the replacement Electron executable in Node mode.
+      delete env.ELECTRON_RUN_AS_NODE;delete env.NODE_OPTIONS;delete env.NODE_CHANNEL_FD;
       const launcher=windows?path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'):'/bin/sh';
       const args=windows?['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',helper]:[helper];
-      await new Promise((resolve,reject)=>{
+      if(windows)await startWindowsHelper(launcher,args,{cwd:this.stage.work,env,state:this.directory,nonce});
+      else await new Promise((resolve,reject)=>{
         const child=spawn(launcher,args,{cwd:this.stage.work,env,detached:true,windowsHide:true,stdio:'ignore'});
         child.once('error',reject);child.once('spawn',()=>{child.unref();resolve();});
       });
+      this.lastInstallError='';
       this.phase='installing';this.emit();
       this.app.quit();
       return true;
     }catch(error){
-      this.phase='error';this.error=error.message;this.emit();
+      this.phase='error';this.error=error.message+' Check desktop-updates for the installation log.';this.emit();
       return false;
     }finally{this.installing=this.phase==='installing';}
   }
@@ -229,4 +269,4 @@ function registerUpdates(ipcMain,updater){
   ipcMain.handle('updates:install',()=>updater.install());
   ipcMain.handle('updates:healthy',()=>updater.markHealthy());
 }
-module.exports={Updater,registerUpdates};
+module.exports={Updater,registerUpdates,startWindowsHelper};
