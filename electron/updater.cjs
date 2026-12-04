@@ -107,7 +107,6 @@ class Updater {
         }
         await fs.rm(this.pendingPath,{force:true});
       }catch{
-        const started=await fs.readFile(path.join(this.directory,pending.nonce+'.started'),'utf8').catch(()=>null);
         const healthy=process.argv.includes('--shiro-update-health')&&pending.version===this.version;
         if(!healthy&&this.version!==pending.version){
           this.lastInstallError='The previous update has not completed. If the application remains unchanged, see '+pending.nonce+'.log in desktop-updates.';
@@ -234,7 +233,7 @@ class Updater {
       const previous=path.join(path.dirname(this.installDir),'.shiroterm-previous-'+nonce);
       const windows=process.platform==='win32';
       const script=windows?'update-install.ps1':'update-install.sh';
-      const helper=path.join(this.stage.work,script);
+      const helper=path.join(this.stage.work,nonce+'-'+script);
       await fs.writeFile(helper,await fs.readFile(path.join(__dirname,script)),{mode:0o700,flag:'wx'});
       await writeJson(this.pendingPath,{nonce,version:this.release.manifest.version});
       const env={...process.env,SHIRO_UPDATE_INSTALL:this.installDir,SHIRO_UPDATE_INCOMING:this.stage.incoming,
