@@ -6,8 +6,8 @@ import {confirmAction} from '../dialogs';
 type Draft={item?:VaultServerItem;name:string;username:string;password:string};
 const empty=():Draft=>({name:'',username:'',password:''});
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
-export default function VaultwardenManager({status,loadError,items,credentials,refresh,onChange}:{
-  status:VaultServerStatus|null;loadError:string;items:VaultServerItem[];credentials:Credential[];
+export default function VaultwardenManager({status,enabledPreference,loadError,items,credentials,refresh,onChange}:{
+  status:VaultServerStatus|null;enabledPreference:boolean|null;loadError:string;items:VaultServerItem[];credentials:Credential[];
   refresh:()=>Promise<void>;onChange:()=>Promise<void>;
 }){
   const [query,setQuery]=useState('');
@@ -18,7 +18,7 @@ export default function VaultwardenManager({status,loadError,items,credentials,r
   const mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const scope=status?.account||'';
-  useEffect(()=>{setDraft(null);setQuery('');setError('');setMessage('');},[status?.enabled,status?.connected,scope]);
+  useEffect(()=>{setDraft(null);setQuery('');setError('');setMessage('');},[enabledPreference,status?.connected,scope]);
   const run=async(task:()=>Promise<void>)=>{
     if(busy)return;
     setBusy(true);setError('');setMessage('');
@@ -26,7 +26,7 @@ export default function VaultwardenManager({status,loadError,items,credentials,r
     catch(e){if(mounted.current)setError(errorText(e));}
     finally{if(mounted.current)setBusy(false);}
   };
-  const enabled=status?.enabled===true;
+  const enabled=enabledPreference===true;
   const connected=enabled&&status?.connected===true;
   const selected=draft?.item;
   const editable=!!draft&&(!selected||!selected.organization&&!selected.reprompt&&!!selected.revisionDate);
@@ -58,6 +58,7 @@ export default function VaultwardenManager({status,loadError,items,credentials,r
   const link=()=>void run(async()=>{
     if(!selected||selected.reprompt||!selected.username||credentials.some(c=>c.VaultItemId===selected.id))return;
     if(!await confirmAction('Create a Keychain reference to this Vaultwarden login? Only the reference and username are stored in the ShiroTerm vault.'))return;
+    if(!mounted.current||!await window.shiro.vaultEnabled())throw Error('Vaultwarden integration is disabled.');
     await window.shiro.saveCredential({Id:crypto.randomUUID(),Name:selected.name,User:selected.username,
       Notes:'',VaultItemId:selected.id,HasStoredPassword:false},null);
     await onChange();setMessage('Linked to Keychain. Select the credential in your SSH/SFTP host settings.');
@@ -65,14 +66,14 @@ export default function VaultwardenManager({status,loadError,items,credentials,r
   const visible=items.filter(item=>(item.name+' '+item.username).toLocaleLowerCase().includes(query.toLocaleLowerCase().trim()));
   return <>
     <div className="keychain-fields">
-      <label className="check-row"><input type="checkbox" checked={enabled} disabled={busy||status===null}
+      <label className="check-row"><input type="checkbox" checked={enabled} disabled={busy||enabledPreference===null}
         onChange={toggle}/> Enable Vaultwarden integration</label>
-      {status===null&&<button className="secondary-button" disabled={busy} onClick={()=>void run(refresh)}><RefreshCw size={15}/> Retry status</button>}
+      {enabledPreference===null&&<button className="secondary-button" disabled={busy} onClick={()=>void run(refresh)}><RefreshCw size={15}/> Retry status</button>}
       {loadError&&<div className="inline-error" role="alert">{loadError}</div>}
-      <p className="info-note">Off by default on each device and Sync account. Unlock in the trusted Sync Server console. The server handles decrypted Vaultwarden credentials; this is not ShiroTerm E2EE storage.</p>
+      <p className="info-note">Off by default on each device and Sync account. Disabling here does not lock other devices. Unlock in the trusted Sync Server console. The server handles decrypted Vaultwarden credentials; this is not ShiroTerm E2EE storage.</p>
       {enabled&&<>
         <div className="keychain-vault-status">
-          <ShieldCheck size={17}/><span>{connected?'Connected as '+scope:status?.configured?'Vault locked':'Vaultwarden is not configured on the server'}</span>
+          <ShieldCheck size={17}/><span>{connected?'Connected as '+scope:status===null?'Server status unavailable':status.configured?'Vault locked':'Vaultwarden is not configured on the server'}</span>
           <button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{if(connected)await window.shiro.vaultRefresh();await refresh();})}><RefreshCw size={15}/> Refresh</button>
           <button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{await window.shiro.syncOpenConsole();})}><ExternalLink size={15}/> Server console</button>
           {connected&&<button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{
