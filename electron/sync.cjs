@@ -623,11 +623,11 @@ class SyncClient {
     const ids=new Set(keys.map(key=>key.Id));
     const includesConnections=this.baseline?.ConnectionPresets!==undefined||local.ConnectionPresets!==undefined||
       local.Sessions.some(host=>['SERIAL','WINBOX'].includes(host.Protocol)||host.DeviceId||host.WebFig);
-    return {Sessions:local.Sessions.map(({KeyFile,KeyId,HasStoredPassword,WinBoxPasswordVersion,PasswordVersion,SerialPort,SerialIdentity,WinBoxPath,...h})=>
+    return {Sessions:local.Sessions.map(({KeyFile,KeyId,HasStoredPassword,WinBoxPasswordVersion,PasswordVersion,LocalVaultId,SerialPort,SerialIdentity,WinBoxPath,...h})=>
       ({...h,...(ids.has(KeyId)?{KeyId}:{}),...(syncedPasswords?.has('host:'+h.Id)?{PasswordAuth:syncedPasswords.get('host:'+h.Id)}:{}),...(h.Protocol==='WINBOX'&&passwords?.has(h.Id)?{WinBoxAuth:passwords.get(h.Id)}:{})})),
       ...(passwords!==null||this.baseline?.WinBoxPasswordSync===true?{WinBoxPasswordSync:true}:{}),
       ...(syncedPasswords!==null||this.baseline?.PasswordSync===true?{PasswordSync:true}:{}),
-      Folders:local.Folders,Credentials:local.Credentials.map(({HasStoredPassword,PasswordVersion,...c})=>({...c,...(syncedPasswords?.has('credential:'+c.Id)?{PasswordAuth:syncedPasswords.get('credential:'+c.Id)}:{})})),
+      Folders:local.Folders,Credentials:local.Credentials.map(({HasStoredPassword,PasswordVersion,LocalVaultId,...c})=>({...c,...(syncedPasswords?.has('credential:'+c.Id)?{PasswordAuth:syncedPasswords.get('credential:'+c.Id)}:{})})),
       Macros:local.Macros,ThemePreferences:themePreferences,imported:true,
       ...(includesConnections?{ConnectionPresets:local.ConnectionPresets??[]}:{}),
       ...(keys.length||this.baseline?.SshKeys!==undefined?{SshKeys:keys}:{})};
