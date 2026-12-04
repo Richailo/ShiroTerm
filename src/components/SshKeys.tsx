@@ -1,4 +1,4 @@
-import {useState,type FormEvent} from 'react';
+import {useRef,useState,type FormEvent} from 'react';
 import {Cloud,Copy,Download,KeyRound,Plus,Save,Trash2,Upload} from 'lucide-react';
 import type {Host,Session,SshKey,SshKeyInput} from '../types';
 
@@ -8,6 +8,7 @@ const algorithmName=(algorithm:string)=>algorithm==='ssh-ed25519'?'Ed25519':
 export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];hosts:Host[];
   sessions:Session[];onChange:()=>Promise<void>}){
   const [selected,setSelected]=useState('');
+  const baseKey=useRef<SshKey|undefined>(undefined);
   const [mode,setMode]=useState<'generate'|'import'|'edit'|null>(null);
   const [input,setInput]=useState(empty);
   const [busy,setBusy]=useState(false);
@@ -17,6 +18,7 @@ export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];ho
   const key=keys.find(row=>row.Id===selected);
   const update=(patch:Partial<SshKeyInput & {algorithm:string}>)=>setInput(old=>({...old,...patch}));
   const open=(next:'generate'|'import'|'edit',record?:SshKey)=>{
+    baseKey.current=record?{...record}:undefined;
     setSelected(record?.Id||'');setMode(next);setDestination('');setError('');setMessage('');
     setInput(record?{...empty,Name:record.Name,synced:record.Synced,
       syncPassphrase:record.SyncPassphrase}:empty);
@@ -32,7 +34,7 @@ export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];ho
     void run(async()=>{
       const saved=mode==='generate'?await window.shiro.generateSshKey(input):
         mode==='import'?await window.shiro.importSshKey(input):
-        key?await window.shiro.editSshKey(key.Id,input):null;
+        key?await window.shiro.editSshKey(key.Id,input,baseKey.current):null;
       if(!saved)return;
       await onChange();open('edit',saved);setMessage('SSH key saved.');
     });
@@ -43,7 +45,7 @@ export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];ho
     eligible.some(host=>host.Id===session.hostId));
   const assigned=eligible.filter(host=>host.KeyId===selected).map(host=>host.Id);
   const toggleHost=(id:string,checked:boolean)=>void run(async()=>{
-    await window.shiro.assignSshKey(selected,checked?[...assigned,id]:assigned.filter(value=>value!==id));
+    await window.shiro.assignSshKey(selected,checked?[...assigned,id]:assigned.filter(value=>value!==id),assigned);
     await onChange();
   });
   const editing=mode==='edit'&&key;
@@ -91,7 +93,7 @@ export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];ho
             <div className="keychain-buttons ssh-key-buttons">
               {editing&&<button type="button" className="secondary-button danger-action" disabled={busy}
                 onClick={()=>void run(async()=>{
-                  if(await window.shiro.removeSshKey(key.Id)){await onChange();setMode(null);setSelected('');}
+                  if(await window.shiro.removeSshKey(key.Id,baseKey.current)){await onChange();setMode(null);setSelected('');}
                 })}><Trash2 size={15}/> Delete</button>}
               <button className="primary-button" disabled={busy}><Save size={15}/>
                 {mode==='import'?'Choose and import file':mode==='generate'?'Generate':'Save changes'}</button>
