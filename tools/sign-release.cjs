@@ -38,16 +38,18 @@ async function main(){
     const file='shiroterm-server-image.json';
     await fs.writeFile(path.join(directory,file),JSON.stringify({image:'ghcr.io/richailo/shiroterm-server@'+imageDigest}));
     candidates=['amd64','arm64'].map(arch=>({target:'linux-'+arch+'-docker',file}));
+    const native='ShiroTerm-Server-'+version+'-native.tar.gz';
+    if((await fs.readdir(directory)).includes(native))candidates.push({target:'linux-native-node',file:native});
   }
   const packages=await Promise.all(candidates.map(async candidate=>{
     const filename=path.join(directory,candidate.file);
     const {size}=await fs.stat(filename);
-    return {...candidate,size,expandedSize:product==='desktop'?size*6:size,
+    return {...candidate,size,expandedSize:product==='desktop'||candidate.target==='linux-native-node'?size*12:size,
       sha256:await fileDigest(filename)};
   }));
   const notesFile=product==='desktop'?'../RELEASE_NOTES.md':'../server/RELEASE_NOTES.md';
   const notes=await fs.readFile(path.join(__dirname,notesFile),'utf8');
-  const manifest=validateManifest({schema:1,product,version,channel,notes,syncProtocol:3,packages},product);
+  const manifest=validateManifest({schema:1,product,version,channel,notes,syncProtocol:4,packages},product);
   const bytes=Buffer.from(JSON.stringify(manifest));
   const signature=crypto.sign(null,bytes,key);
   verifyManifest(bytes,signature,trusted,product);

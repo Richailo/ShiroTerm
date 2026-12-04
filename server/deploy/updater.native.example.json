@@ -1,0 +1,14 @@
+{
+  "mode": "native-systemd",
+  "autoCheckHours": 6,
+  "lockDir": "/run/shiroterm-updater",
+  "installDir": "/opt/shiroterm-native/app",
+  "dataDir": "/var/lib/shiroterm-native/data",
+  "service": "shiroterm-sync.service",
+  "healthUrl": "https://10.77.1.235:8443/healthz",
+  "healthCa": "/etc/shiroterm/cert.pem",
+  "inbox": "/var/lib/shiroterm-updater/inbox",
+  "statusDir": "/var/lib/shiroterm-updater/status",
+  "privateDir": "/var/lib/shiroterm-updater/private",
+  "publicKey": "/etc/shiroterm-update-public.pem"
+}

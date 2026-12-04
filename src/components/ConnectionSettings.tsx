@@ -73,7 +73,7 @@ export default function ConnectionSettings({onClose,onChange}:{onClose:()=>void;
         <label className="check-row"><input type="checkbox" checked={settings.WinBoxAuto}
           onChange={e=>update({WinBoxAuto:e.target.checked})}/> Auto-detect WinBox</label>
         <div className="serial-port-choice">
-          <label className="field">WinBox executable path<input value={settings.WinBoxPath} onChange={e=>{
+          <label className="field">WinBox executable path<input placeholder="Automatic detection or choose WinBox.exe" value={settings.WinBoxPath} onChange={e=>{
             update({WinBoxPath:e.target.value});setInfo(null);
           }}/></label>
           <button className="secondary-button" disabled={busy} aria-label="Choose WinBox executable"
@@ -87,7 +87,7 @@ export default function ConnectionSettings({onClose,onChange}:{onClose:()=>void;
         {info&&<div className="connection-detection">
           {info.executable?<><strong>Detected version {info.version||'unknown'}</strong>
             <span>{info.executable}</span><small>{info.arguments?'Address and user supported':'Open the login window to enter connection details'}
-              {info.workspace?' · Workspace supported':''}</small></>:<span>WinBox was not found on this computer.</span>}
+              {info.workspace?' · Workspace supported':''}</small></>:<span>WinBox was not found in shortcuts or common installation locations. Choose the extracted WinBox.exe manually.</span>}
         </div>}
         <div className="ssh-key-buttons">
           <button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{

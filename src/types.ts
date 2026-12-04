@@ -8,7 +8,7 @@ export interface Host {
   DetectedPlatform?:string;DetectedRole?:string;DetectedVersion?:string;
   DetectedAt?:string;PlatformOverride?:string;
   Serial?:SerialOptions;SerialPort?:string;SerialIdentity?:string;
-  WinBoxPath?:string;WinBoxWorkspace?:string;DeviceId?:string;
+  WinBoxPath?:string;WinBoxWorkspace?:string;DeviceId?:string;WinBoxPasswordVersion?:string;
   WebFig?:''|'https'|'http';WebFigPort?:number;
 }
 export interface SerialOptions {BaudRate:number;DataBits:number;StopBits:number;
@@ -79,6 +79,9 @@ export interface ShiroBridge {
   openWinBoxDownloads():Promise<void>;
   testWinBox(override?:string):Promise<WinBoxLaunch>;
   openWinBox(id:string):Promise<WinBoxLaunch>;
+  copyWinBoxPassword(id:string):Promise<boolean>;
+  saveWinBoxPassword(id:string,password:string,version:string,host:Host):Promise<string>;
+  forgetWinBoxPassword(id:string,version:string):Promise<boolean>;
   openWebFig(id:string):Promise<void>;
   updateStatus():Promise<UpdateStatus>;
   checkUpdates():Promise<UpdateStatus>;

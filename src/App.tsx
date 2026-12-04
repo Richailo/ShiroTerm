@@ -89,6 +89,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
   const [keyPassphrase,setKeyPassphrase]=useState('');
   const [jumpPassphrase,setJumpPassphrase]=useState('');
   const [remember,setRemember]=useState(false);
+  const [secretNotice,setSecretNotice]=useState('');
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
   const [newRecord]=useState(!hosts.some(row=>row.Id===host.Id));
@@ -114,11 +115,14 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
     setSaving(true);setError('');
     try{
       const updated=await window.shiro.saveHost({...draft,Name:draft.Name.trim()||draft.Host.trim()},baseRecord.current);
-      if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password)
+      let passwordVersion=draft.WinBoxPasswordVersion||'';
+      if(draft.Protocol==='WINBOX'&&remember&&password)
+        passwordVersion=await window.shiro.saveWinBoxPassword(updated.Id,password,passwordVersion,updated);
+      else if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password)
         await window.shiro.savePassword(updated.Id,password);
-      const withSecret={...updated,
-        HasStoredPassword:!!(host.HasStoredPassword||
-          (['SSH','SFTP'].includes(draft.Protocol)&&remember&&password))};
+      const withSecret={...updated,...(draft.Protocol==='WINBOX'?{WinBoxPasswordVersion:passwordVersion}:{}),
+        HasStoredPassword:!!(draft.HasStoredPassword||
+          (['SSH','SFTP','WINBOX'].includes(draft.Protocol)&&remember&&password))};
       const connectValues=[password,keyPassphrase,jumpPassphrase] as const;
       setPassword('');setKeyPassphrase('');setJumpPassphrase('');
       baseRecord.current=withSecret;
@@ -210,7 +214,25 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
               onClick={()=>set('WinBoxPath','')}><X size={15}/></button>}
           </div>
         </Field>
-        <p className="info-note">Enter the password in the WinBox login window.</p>
+        <Field label="Password"><input type="password" value={password} autoComplete="new-password"
+          onChange={e=>setPassword(e.target.value)}
+          placeholder={draft.HasStoredPassword?'Saved encrypted password':'Enter password to save'}/></Field>
+        <label className="check-row"><input type="checkbox" checked={remember}
+          onChange={e=>setRemember(e.target.checked)}/> Save encrypted password and sync with my other devices</label>
+        {!newRecord&&(draft.HasStoredPassword||credentials.find(c=>c.Id===draft.CredentialId)?.HasStoredPassword)&&
+          <div className="ssh-key-buttons">
+            <button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
+              try{await window.shiro.copyWinBoxPassword(draft.Id);setSecretNotice('Password copied. Paste into WinBox; clipboard clears after 30 seconds if unchanged.');}
+              catch(problem){setError(terminalInputError(problem));}
+            }}><Copy size={14}/> Copy saved password</button>
+            {draft.HasStoredPassword&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
+              if(!await confirmAction('Remove the saved password for this host?','Forget password','Remove'))return;
+              try{await window.shiro.forgetWinBoxPassword(draft.Id,draft.WinBoxPasswordVersion||'');setDraft(old=>({...old,HasStoredPassword:false,WinBoxPasswordVersion:''}));onSaved({...host,HasStoredPassword:false,WinBoxPasswordVersion:''});setSecretNotice('Host password removed from the synchronized vault.');}
+              catch(problem){setError(terminalInputError(problem));}
+            }}>Forget password</button>}
+          </div>}
+        {secretNotice&&<p className="info-note" role="status">{secretNotice}</p>}
+        <p className="info-note">Saved passwords are encrypted locally and synchronized end-to-end through your unlocked vault. Use Copy saved password and paste in WinBox, or use WinBox's own Keep Password option for automatic sign-in. Clipboard history may retain copied values.</p>
       </Section>:draft.Protocol==='RDP'?<Section title="Remote Desktop">
         <p className="info-note">Windows Remote Desktop / Remmina</p>
       </Section>:draft.Protocol==='TELNET'?<Section title="Telnet · unencrypted">
@@ -922,7 +944,7 @@ export default function App(){
                 onContextMenu={e=>{e.preventDefault();showHostMenu(host,e.clientX,e.clientY);}}
                 onDoubleClick={()=>{setHostMenu(null);void connect(host);}}>
                 <div className="host-symbol">{host.Protocol==='SERIAL'?<Usb size={25}/>:
-                  host.Protocol==='WINBOX'?<Router size={25}/>:<PlatformIcon platform={platformFor(host)} size={25}/>}</div>
+                  <PlatformIcon platform={platformFor(host)} size={25}/>}</div>
                 <div className="host-meta"><strong>{host.Name||host.Host}</strong>
                   <span>{['SERIAL','WINBOX'].includes(host.Protocol)||platformFor(host)==='unknown'?protocolName(host.Protocol):
                     platformName(platformFor(host))} · {host.Protocol==='SERIAL'?hostAddress(host):host.User||host.Host}</span></div>
@@ -1069,6 +1091,10 @@ export default function App(){
         {ssh&&<button role="menuitem" onClick={()=>void connect(ssh)}><PlugZap size={16}/> Connect via SSH</button>}
         {serial&&<button role="menuitem" onClick={()=>void connect(serial)}><Usb size={16}/> Connect via Serial</button>}
         {winBox&&<button role="menuitem" onClick={()=>void connect(winBox)}><Router size={16}/> Open in WinBox</button>}
+        {winBox&&(winBox.HasStoredPassword||profiles.Credentials.find(c=>c.Id===winBox.CredentialId)?.HasStoredPassword)&&
+          <button role="menuitem" onClick={()=>{setHostMenu(null);void window.shiro.copyWinBoxPassword(winBox.Id)
+            .then(()=>setNotice('WinBox password copied. Paste within 30 seconds; clipboard history may retain it.'))
+            .catch(problem=>setNotice(terminalInputError(problem)));}}><Copy size={16}/> Copy WinBox password</button>}
         {webFig&&<button role="menuitem" onClick={()=>{
           setHostMenu(null);void window.shiro.openWebFig(webFig.Id).catch(problem=>setNotice(terminalInputError(problem)));
         }}><Globe size={16}/> Open WebFig</button>}

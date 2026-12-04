@@ -1,3 +1,12 @@
+ShiroTerm 0.4.2 — WinBox discovery and encrypted password synchronization
+
+- Detect official MikroTik WinBox 3/4 on Windows from shortcuts, App Paths, PATH and common portable locations.
+- Use the MikroTik RouterOS icon for WinBox hosts.
+- Save WinBox host passwords in the OS-protected local store and synchronize them end-to-end through unlocked profile vaults.
+- Password synchronization requires Sync Server 0.3.2 (protocol 4); older clients cannot overwrite password-bearing snapshots.
+- Conflicting password edits require an explicit choice. Passwords are never passed to WinBox in process arguments; use the explicit copy action or WinBox's own Keep Password setting.
+- Clipboard contents can remain in operating-system clipboard history even after automatic clipboard clearing.
+
 ShiroTerm 0.4.1 – Automatic encrypted vault synchronization
 
 - Automatic two-way synchronization after unlocking each vault. No manual upload/download required.

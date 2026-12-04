@@ -8,6 +8,7 @@ const {promisify}=require('node:util');
 const {setTimeout:delay}=require('node:timers/promises');
 const {checkRelease,compareVersions,downloadPackage,parseVersion}=require('./lib/releases.cjs');
 const {extractUpdate,isChild}=require('./lib/update-archive.cjs');
+const {nativeAdapter}=require('./lib/native-update.cjs');
 const exec=promisify(execFile);
 const digest=/^ghcr\.io\/richailo\/shiroterm-server@sha256:[0-9a-f]{64}$/;
 const unit=/^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,80}\.service$/;
@@ -17,6 +18,7 @@ async function writeAtomic(file,value,mode=0o600){
   const temp=file+'.'+crypto.randomUUID()+'.tmp';
   try{
     await fs.writeFile(temp,value,{mode,flag:'wx'});
+    await fs.chmod(temp,mode); // systemd's restrictive umask must not hide public status from the web service.
     await fs.rename(temp,file);
   }finally{await fs.rm(temp,{force:true});}
 }
@@ -187,19 +189,24 @@ async function main(filename){
     throw Error('Separate inbox, private and public status directories are required.');
   await trusted(config.publicKey);await trusted(statusDir);await trusted(privateDir);
   const statusFile=path.join(statusDir,'status.json');
-  const lock=path.join(privateDir,'update.lock');
+  const lockDir=config.lockDir?await localDir(config.lockDir):privateDir;
+  await trusted(lockDir);
+  const lock=path.join(lockDir,'update.lock');
   const lockHandle=await fs.open(lock,'wx',0o600);
   try{
-    const request=await consume(inbox);
-    if(!request)return;
-    let history=[];
-    try{history=JSON.parse(await fs.readFile(statusFile,'utf8')).history.slice(-29);}
+    let request=await consume(inbox),history=[],lastChecked=0;
+    try{const state=JSON.parse(await fs.readFile(statusFile,'utf8'));history=state.history.slice(-29);lastChecked=state.checkedAt||0;}
     catch{}
-    const publish=(state)=>writeAtomic(statusFile,JSON.stringify({...state,history}),0o644);
+    // Scheduled checks never install anything; installation always requires an explicit request.
+    if(!request&&Number.isInteger(config.autoCheckHours)&&config.autoCheckHours>=1&&config.autoCheckHours<=168&&
+       Date.now()-lastChecked>=config.autoCheckHours*3600000)request={command:'check',user:'automatic'};
+    if(!request)return;
+    const publish=(state)=>writeAtomic(statusFile,JSON.stringify({...state,history,checkedAt:Date.now()}),0o644);
     let latest='',notes='';
     try{
       const adapter=config.mode==='docker'?await dockerAdapter(config):
-        config.mode==='python-systemd'?await systemdAdapter(config):null;
+        config.mode==='python-systemd'?await systemdAdapter(config):
+        config.mode==='native-systemd'?await nativeAdapter(config,{retryHealth}):null;
       if(!adapter)throw Error('Unknown deployment mode.');
       const current=await adapter.read();
       parseVersion(current.version);
@@ -212,7 +219,7 @@ async function main(filename){
         return;
       }
       const nextProtocol=release.manifest.syncProtocol;
-      if(nextProtocol<(current.syncProtocol||1)||nextProtocol>3)
+      if(nextProtocol<(current.syncProtocol||1)||nextProtocol>4)
         throw Error('Update protocol is incompatible with the installed updater.');
       if(request.command==='check'){
         await publish({phase:'available',latest,notes,nextProtocol});

@@ -5,7 +5,7 @@ const {DatabaseSync}=require('node:sqlite');
 const {fail,text}=require('./errors.cjs');
 function snapshotSchema(blob){
   const marker=Buffer.from(blob?.salt||'','base64').subarray(0,4).toString('hex');
-  return marker==='53544333'?3:marker==='53544b32'?2:1;
+  return marker==='53545034'?4:marker==='53544333'?3:marker==='53544b32'?2:1;
 }
 function envelope(raw){
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||
@@ -113,7 +113,7 @@ class Database {
     if(current.revision!==input.expected_revision)fail(409,'Vault changed. Refresh its history before restoring.');
     const historical=this.history(username,id,input.revision);
     if(snapshotSchema(historical.blob)<snapshotSchema(current.blob))
-      fail(409,'This older encryption format must be restored in the unlocked desktop app');
+      fail(409,snapshotSchema(current.blob)>=4?'This older encryption format predates password synchronization. Choose a compatible historical revision.':'This older encryption format must be restored in the unlocked desktop app');
     return this.saveSnapshot(username,id,{expected_revision:input.expected_revision,blob:historical.blob},
       {kind:'restore',actor,sourceRevision:historical.revision});
   }

@@ -100,6 +100,13 @@ jobs:
           labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=shiroterm-server
           cache-to: type=gha,scope=shiroterm-server,mode=max
+      - name: Package native server application
+        run: |
+          set -euo pipefail
+          mkdir -p release/native/app
+          cp server/package.json server/app.cjs server/main.cjs server/native-main.cjs server/admin.cjs server/LICENSE release/native/app/
+          cp -r server/lib server/public release/native/app/
+          tar -C release/native -czf "release/ShiroTerm-Server-$SERVER_VERSION-native.tar.gz" app
       - name: Publish signed update metadata
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,4 +125,4 @@ jobs:
           elif [[ "$actual" != "$GITHUB_SHA" ]]; then
             echo "Existing tag points to a different commit" >&2; exit 1
           fi
-          gh release create "$RELEASE_TAG" release/shiroterm-server-image.json release/shiroterm-update.json release/shiroterm-update.json.sig --title "ShiroTerm Server $RELEASE_TAG" --notes-file server/RELEASE_NOTES.md --verify-tag --latest=false
+          gh release create "$RELEASE_TAG" release/shiroterm-server-image.json release/shiroterm-update.json release/shiroterm-update.json.sig "release/ShiroTerm-Server-$SERVER_VERSION-native.tar.gz" --title "ShiroTerm Server $RELEASE_TAG" --notes-file server/RELEASE_NOTES.md --verify-tag --latest=false

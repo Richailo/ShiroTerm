@@ -1,3 +1,11 @@
+ShiroTerm Sync Server 0.3.2 — Password-compatible encrypted vaults and native updates
+
+- Sync protocol 4 supports end-to-end encrypted WinBox host password records without access to plaintext.
+- Prevent older envelope schemas from replacing password-compatible snapshots, including historical restore.
+- Publish a signed native Node.js application archive alongside the amd64 and arm64 OCI images.
+- Native systemd deployments can use a separate updater service, verified packages, database backups and rollback.
+- Automatic update checks are optional; installation requires administrator approval.
+
 ShiroTerm Sync Server 0.3.1 adds a live encrypted vault history in the web console.
 
 - View revisions, timestamps and device labels per owned vault.

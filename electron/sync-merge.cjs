@@ -46,6 +46,7 @@ function mergeRecords(baseRows,localRows,remoteRows,label,conflicts,preference){
 }
 function mergeProfiles(base,local,remote,preference){
   const conflicts=[],merged={imported:true};
+  if([base,local,remote].some(profile=>profile.WinBoxPasswordSync===true))merged.WinBoxPasswordSync=true;
   for(const section of SECTIONS)
     merged[section]=mergeRecords(base[section],local[section],remote[section],section,conflicts,preference);
   if([base,local,remote].some(profile=>profile.ConnectionPresets!==undefined))
