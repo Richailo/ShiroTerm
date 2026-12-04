@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('shiro',{
   openWinBoxDownloads:()=>invoke('winbox:download'),
   testWinBox:override=>invoke('winbox:test',override),
   openWinBox:id=>invoke('winbox:launch',id),
+  copyWinBoxPassword:id=>invoke('winbox:copy-password',id),
+  forgetWinBoxPassword:id=>invoke('winbox:forget-password',id),
   openWebFig:id=>invoke('winbox:webfig',id),
   updateStatus:()=>invoke('updates:status'),
   checkUpdates:()=>invoke('updates:check'),
