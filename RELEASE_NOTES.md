@@ -1,3 +1,12 @@
+ShiroTerm 0.4.7 — Direct Vaultwarden login
+
+- Optional **Keychain → Vaultwarden** direct connection to a user-selected HTTPS server with email, master password and TOTP.
+- Download the pinned official Bitwarden OSS CLI only on explicit request; validate SHA-256 and exact archive size before extracting a single binary.
+- Support explicit custom CA import and hostname verification without disabling TLS.
+- Separate local CLI cache and session per login, lock/sign out, 60-minute expiry, no master password or session key sent to ShiroTerm Sync Server.
+- Browse, create, edit and soft-delete personal login items with stale-revision checks; keep organization/protected items read-only.
+- Preserve the existing Vaultwarden via Sync mode. Direct SSH credential linking is not included. Direct mode does not require a Sync Server upgrade.
+
 ShiroTerm 0.4.6 — Optional Vaultwarden manager
 
 - A dedicated Keychain → Vaultwarden tab, disabled by default per device and Sync account.
