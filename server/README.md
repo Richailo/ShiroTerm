@@ -330,7 +330,9 @@ Native Node.js installations can use the separate root-owned update worker with
 `mode: "native-systemd"`. See `deploy/updater.native.example.json` and
 `deploy/shiroterm-native-updater.service`. Set `installDir` to the dedicated
 application directory used by the unprivileged service, not to the runtime or
-shared data directory. The runtime (Node.js 24 and Bitwarden CLI) stays under
+shared data directory. Use a dedicated root-owned parent (for example
+`/var/lib/shiroterm-native/data`) for the service-owned data directory, so
+rollback can rename it without granting access to all of `/var/lib`. The runtime (Node.js 24 and Bitwarden CLI) stays under
 administrator control. Start the server with `native-main.cjs`, setting
 `TLS_CERT_FILE`, `TLS_KEY_FILE`, and the usual service environment.
 
