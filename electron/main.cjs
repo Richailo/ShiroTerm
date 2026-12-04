@@ -88,6 +88,9 @@ app.whenReady().then(()=>{
   },60000);
   rememberTimer.unref?.();
   app.once('before-quit',()=>clearInterval(rememberTimer));
+  ipcMain.handle('vault:enabled',()=>sync.vaultEnabled());
+  ipcMain.handle('vault:set-enabled',(_event,enabled)=>sync.setVaultEnabled(enabled));
+  ipcMain.handle('vault:delete',(_event,input)=>sync.vaultDeleteItem(input));
   ipcMain.handle('vault:status',()=>sync.vaultStatus());
   ipcMain.handle('vault:refresh',()=>sync.vaultSync());
   ipcMain.handle('vault:items',()=>sync.vaultItems());
@@ -207,7 +210,17 @@ app.whenReady().then(()=>{
     if(!args?.password){
       const host=store.config.Sessions.find(h=>h.Id===args?.id);
       const item=store.config.Credentials.find(c=>c.Id===host?.CredentialId);
-      if(item?.VaultItemId&&!host.KeyId)args={...args,password:await sync.vaultPassword(item.VaultItemId)};
+      if(item?.VaultItemId&&!host.KeyId&&!host.KeyFile&&sync.vaultEnabled()){
+        const vault=store.activeVaultId;
+        const username=(host.User||item.User||'').trim();
+        if(!username||username!==item.User)throw Error('The host username does not match its linked Vaultwarden credential.');
+        const password=await sync.vaultPassword(item.VaultItemId,username);
+        if(!sync.vaultEnabled()||store.activeVaultId!==vault||store.config.Sessions.find(h=>h.Id===args.id)!==host||
+           store.config.Credentials.find(c=>c.Id===host.CredentialId)!==item)
+          throw Error('The host, credential or active vault changed. Retry the connection.');
+        if(!password)throw Error('The linked Vaultwarden item has no password.');
+        args={...args,password};
+      }
     }
     return connections.connect(args);
   });
