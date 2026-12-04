@@ -299,6 +299,12 @@ class Store {
            !auth||!sshKeys.uuid.test(auth.Version||'')||typeof auth.Password!=='string'||
            !auth.Password||auth.Password.length>4096)
           throw Error('Invalid synchronized WinBox credential.');
+        const previous=this.winBoxSecret(row.Id);
+        const oldHost=this.config.Sessions.find(h=>h.Id===row.Id);
+        const newHost=synced.Sessions.find(h=>h.Id===row.Id);
+        if(previous?.Version===auth.Version&&oldHost&&
+           this.passwordBinding('host',oldHost)!==this.passwordBinding('host',newHost,synced))
+          throw Error('A synchronized WinBox password cannot be reassigned to a different connection identity.');
         if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
         incoming.push({Id:row.Id,Version:auth.Version,Sealed:this.safeStorage.encryptString(auth.Password).toString('base64')});
       }
