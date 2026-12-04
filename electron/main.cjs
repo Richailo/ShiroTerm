@@ -7,6 +7,7 @@ const {Store}=require('./storage.cjs');
 const {registerSshKeys}=require('./ssh-key-actions.cjs');
 const {Updater,registerUpdates}=require('./updater.cjs');
 const {SyncClient}=require('./sync.cjs');
+const {DirectVaultwarden}=require('./vaultwarden-direct.cjs');
 const {Connections}=require('./ssh.cjs');
 const fileCommander=require('./file-commander.cjs');
 const sftpEditor=require('./commander-editor.cjs');
@@ -76,6 +77,14 @@ app.whenReady().then(()=>{
   registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWindow:()=>win,getSerial:()=>serial,
     externalStarted:()=>{launchedExternal=true;}});
   sync=new SyncClient(store);
+  const directVault=new DirectVaultwarden(store.dir);
+  app.once('will-quit',()=>directVault.close());
+  ipcMain.handle('vault-direct:status',()=>directVault.status());
+  ipcMain.handle('vault-direct:set-enabled',(_event,value)=>directVault.setEnabled(value));
+  ipcMain.handle('vault-direct:install',()=>directVault.install());
+  ipcMain.handle('vault-direct:login',(_event,input)=>directVault.login(input));
+  ipcMain.handle('vault-direct:lock',()=>directVault.lock());
+  ipcMain.handle('vault-direct:action',(_event,id,kind,input)=>directVault.action(id,kind,input));
   sync.onRestored=state=>{
     if(win&&!win.isDestroyed()&&!win.webContents.isDestroyed())
       win.webContents.send('sync:restored',state);
