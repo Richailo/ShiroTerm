@@ -67,8 +67,8 @@ export interface ShiroBridge {
   saveConnectionSettings(value:ConnectionSettings):Promise<ConnectionSettings>;
   serialPorts():Promise<SerialPort[]>;
   serialPresets():Promise<SerialPreset[]>;
-  saveSerialPreset(value:SerialPreset):Promise<SerialPreset>;
-  removeSerialPreset(id:string):Promise<SerialPreset[]>;
+  saveSerialPreset(value:SerialPreset,expected?:SerialPreset|null):Promise<SerialPreset>;
+  removeSerialPreset(id:string,expected?:SerialPreset|null):Promise<SerialPreset[]>;
   connectSerial(args:{id:string;sessionId:string}):Promise<{sessionId:string}>;
   serialBreak(id:string):Promise<unknown>;
   serialRecord(id:string,enabled:boolean):Promise<boolean>;
@@ -88,9 +88,9 @@ export interface ShiroBridge {
   onUpdateStatus(listener:(status:UpdateStatus)=>void):()=>void;
   generateSshKey(input:SshKeyInput & {algorithm:string}):Promise<SshKey>;
   importSshKey(input:SshKeyInput):Promise<SshKey|null>;
-  editSshKey(id:string,input:SshKeyInput):Promise<SshKey>;
-  removeSshKey(id:string):Promise<boolean>;
-  assignSshKey(id:string,hosts:string[]):Promise<boolean>;
+  editSshKey(id:string,input:SshKeyInput,expected?:SshKey):Promise<SshKey>;
+  removeSshKey(id:string,expected?:SshKey):Promise<boolean>;
+  assignSshKey(id:string,hosts:string[],expected?:string[]):Promise<boolean>;
   copySshKey(id:string):Promise<boolean>;
   exportSshKey(id:string,privateKey:boolean):Promise<boolean>;
   installSshKey(id:string,sessionId:string):Promise<boolean>;
