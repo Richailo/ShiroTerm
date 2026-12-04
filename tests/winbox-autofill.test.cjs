@@ -42,3 +42,39 @@ test('unverified publisher or unrecognized window does not access the password',
   }}),'unsupported');
   assert.equal(reads,0);
 });
+
+test('specific refusal does not access the password',async t=>{
+  const {helperPath}=await fixture(t);let reason='',reads=0;
+  const result=await secureAutoFill(candidate,opened,{helperPath,platform:'win32',startedAt:Date.now(),
+    verifyPublisher:async()=>true,onReason:value=>{reason=value;},passwordForHost:()=>{reads++;throw Error('forbidden');},run:()=>{
+      const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.kill=()=>{};
+      setImmediate(()=>{child.stdout.write('REFUSED remember-password-enabled\r\n');child.emit('close',4);});return child;
+    }});
+  assert.equal(result,'unsupported');assert.equal(reason,'remember-password-enabled');assert.equal(reads,0);
+});
+
+test('saved WinBox profiles never trigger a secret handoff when identity or saved-list protection differs',async t=>{
+  const {helperPath}=await fixture(t);let reads=0;
+  for(const refusal of ['connection-identity-mismatch','unexpected-password-field','multiple-login-forms','remember-password-enabled']){
+    let reason='',verified=0,writes=0;
+    const result=await secureAutoFill(candidate,opened,{helperPath,platform:'win32',startedAt:Date.now(),
+      verifiedBeforeLaunch:true,verifyPublisher:async()=>{verified++;return true;},
+      onReason:value=>{reason=value;},passwordForHost:()=>{reads++;throw Error('forbidden');},run:()=>{
+        const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.kill=()=>{};
+        child.stdin.on('data',()=>{writes++;});
+        setImmediate(()=>{child.stdout.write('REFUSED '+refusal+'\r\n');child.emit('close',4);});return child;
+      }});
+    assert.equal(result,'unsupported');assert.equal(reason,refusal);assert.equal(writes,0);assert.equal(verified,0);
+  }
+  assert.equal(reads,0);
+});
+test('no ShiroTerm password never submits a saved WinBox password implicitly',async t=>{
+  const {helperPath}=await fixture(t);let reads=0,writes=0,reason='';
+  const result=await secureAutoFill(candidate,opened,{helperPath,platform:'win32',startedAt:Date.now(),
+    verifiedBeforeLaunch:true,verifyPublisher:async()=>true,onReason:value=>{reason=value;},
+    passwordForHost:()=>{reads++;return '';},run:()=>{
+      const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.kill=()=>{};
+      child.stdin.on('data',()=>{writes++;});setImmediate(()=>child.stdout.write('READY\r\n'));return child;
+    }});
+  assert.equal(result,'unsupported');assert.equal(reason,'no-saved-password');assert.equal(reads,1);assert.equal(writes,0);
+});

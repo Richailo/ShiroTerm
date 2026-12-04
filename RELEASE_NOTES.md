@@ -1,3 +1,12 @@
+ShiroTerm 0.4.5 — WinBox 4.5 AutoFill improvements
+
+- Recognize the Remember Password checkbox as well as Keep Password.
+- Shorten login-form detection and avoid a redundant publisher check. Revalidate the publisher before transferring a password.
+- Report specific non-secret refusal reasons rather than a generic submission error.
+- Refuse ambiguous password fields, saved-list unlock prompts, mismatched router identities or enabled password remembering. Preserve existing WinBox saved entries; never read their passwords.
+- Five AutoFill tests and Windows helper build pass. Compatibility with the actual WinBox accessibility provider still needs interactive verification.
+- Sync protocol 5 and server 0.3.3 are unchanged.
+
 ShiroTerm 0.4.4 — Encrypted credentials and experimental Secure AutoFill
 
 - Synchronize saved SSH/SFTP passwords and shared Keychain credentials end-to-end using Sync Server protocol 5, with explicit opt-in, revision checks and connection identity binding.

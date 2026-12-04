@@ -73,6 +73,7 @@ function registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWind
     externalStarted();
     if(auto){
       result.autoFill=await secureAutoFill(candidate,result,{startedAt,verifyPublisher:winbox.verifyWindowsPublisher,
+        verifiedBeforeLaunch:true,onReason:reason=>{result.autoFillReason=reason;},
         passwordForHost:()=>{
           if(store.activeVaultId!==vault||store.config.Sessions.find(row=>row.Id===id)!==host||
              store.config.Credentials.find(row=>row.Id===host.CredentialId)!==credential)
