@@ -4,11 +4,12 @@ import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2} from 'lucide-react';
 import type {Credential,Host,Session,SshKey,VaultServerItem,VaultServerStatus} from '../types';
 import SshKeys from './SshKeys';
 import VaultwardenManager from './VaultwardenManager';
+import DirectVaultwardenManager from './DirectVaultwardenManager';
 const explain=(error:unknown)=>error instanceof Error?error.message:String(error);
 export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
   items:Credential[];keys:SshKey[];hosts:Host[];sessions:Session[];onChange:()=>Promise<void>;
 }){
-  const [tab,setTab]=useState<'credentials'|'ssh'|'vaultwarden'>('credentials');
+  const [tab,setTab]=useState<'credentials'|'ssh'|'vaultwarden'|'vaultwarden-direct'>('credentials');
   const [selected,setSelected]=useState<Credential|null>(null);
   const baseRecord=useRef<Credential|null>(null);
   const [editingExisting,setEditingExisting]=useState(false);
@@ -110,9 +111,10 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     <div className="keychain-tabs" aria-label="Keychain sections">
       <button className="secondary-button" aria-pressed={tab==='credentials'} onClick={()=>setTab('credentials')}>Poświadczenia</button>
       <button className="secondary-button" aria-pressed={tab==='ssh'} onClick={()=>setTab('ssh')}>SSH Keys</button>
-      <button className="secondary-button" aria-pressed={tab==='vaultwarden'} onClick={()=>{setTab('vaultwarden');void refreshVault().catch(()=>{});}}>Vaultwarden{vaultEnabled?'':' · Off'}</button>
+      <button className="secondary-button" aria-pressed={tab==='vaultwarden-direct'} onClick={()=>setTab('vaultwarden-direct')}>Vaultwarden</button>
+      <button className="secondary-button" aria-pressed={tab==='vaultwarden'} onClick={()=>{setTab('vaultwarden');void refreshVault().catch(()=>{});}}>Vaultwarden via Sync{vaultEnabled?'':' · Off'}</button>
     </div>
-    {tab==='vaultwarden'?<VaultwardenManager status={vaultStatus} enabledPreference={vaultEnabled} loadError={vaultLoadError} items={vaultItems} credentials={items} refresh={()=>refreshVault()} onChange={onChange}/>:tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
+    {tab==='vaultwarden-direct'?<DirectVaultwardenManager/>:tab==='vaultwarden'?<VaultwardenManager status={vaultStatus} enabledPreference={vaultEnabled} loadError={vaultLoadError} items={vaultItems} credentials={items} refresh={()=>refreshVault()} onChange={onChange}/>:tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
       <aside className="keychain-list">
         <div className="keychain-list-title">Poświadczenia <span>{items.length}</span></div>
         {items.map(item=><button key={item.Id} className={'keychain-entry '+

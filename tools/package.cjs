@@ -10,7 +10,7 @@ if(!['win32','linux','darwin'].includes(platform)||!['x64','arm64'].includes(arc
   throw Error('Supported packages: win32/linux/darwin, x64/arm64');
 const allowed=new Set(['dist','electron','assets','node_modules','package.json','LICENSE','THIRD_PARTY_NOTICES.md','server']);
 const support=new Set(['electron/update-public.pem','electron/update-install.sh',
-  'electron/update-install.ps1','server','server/lib','server/lib/releases.cjs','server/lib/update-archive.cjs']);
+  'electron/update-install.ps1','server','server/lib','server/lib/releases.cjs','server/lib/update-archive.cjs','server/lib/vaultwarden.cjs','server/lib/errors.cjs']);
 packager({dir:root,name:'ShiroTerm',executableName:'ShiroTerm',platform,arch,
   extraResource:[buildSerial(platform,arch),buildWinBoxAutoFill(platform,arch)].filter(Boolean),
   out:process.env.SHIROTERM_PACKAGE_OUT||path.join(root,'release'),overwrite:true,asar:true,prune:true,

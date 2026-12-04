@@ -33,7 +33,9 @@ const {chromium}=require('playwright-core');
           KeyFile:'',JumpHost:'',AutoReconnect:false,SshKeepAliveSeconds:30
         }));
         const listeners=[];
-        let vwEnabled=false,vwLocked=false,vwCalls=0;
+        let vwEnabled=false,vwLocked=false,vwCalls=0,directEnabled=false,directInstalled=false,directConnected=false;
+        let directServer='',directAccount='';
+        window.__directLogin=null;
         const vwRows=[{id:'vw-fixture-1',name:'Lab SSH',username:'operator',revisionDate:'revision-1',organization:false},{id:'vw-fixture-2',name:'Protected login',username:'admin',revisionDate:'revision-1',organization:false,reprompt:true}];
         window.__vaultCalls=()=>vwCalls;
         window.__lastSession='';
@@ -52,6 +54,13 @@ const {chromium}=require('playwright-core');
           syncReady:async()=>({connected:false,url:'',autoConflicts:[]}),
           syncAutoTick:async()=>({connected:false,autoConflicts:[]}),
           onSyncRestored:()=>()=>{},
+          vaultDirectStatus:async()=>({enabled:directEnabled,configured:true,supported:true,installed:directInstalled,cliVersion:'2026.11.1',connected:directConnected,server:directServer,account:directAccount,sessionId:directConnected?'fixture-direct-session':''}),
+          vaultDirectSetEnabled:async value=>{directEnabled=value;if(!value)directConnected=false;return value;},
+          vaultDirectInstall:async()=>{directInstalled=true;return true;},
+          vaultDirectCertificateInfo:async()=>null,
+          vaultDirectLogin:async input=>{window.__directLogin={server:input.server,email:input.email,matched:input.password==='fixture-only-master',codeMatched:input.code==='123456'};directServer=input.server;directAccount=input.email;directConnected=true;return true;},
+          vaultDirectItems:async id=>{if(id!=='fixture-direct-session')throw Error('Stale session');return {items:[{id:'direct-item',name:'Direct fixture login',username:'operator',revisionDate:'revision-1',organization:false}]};},
+          vaultDirectLock:async()=>{directConnected=false;return true;},
           vaultEnabled:async()=>vwEnabled,
           vaultSetEnabled:async value=>{vwEnabled=value;return value;},
           vaultStatus:async()=>{vwCalls++;return {enabled:vwEnabled,configured:true,connected:!vwLocked,account:'fixture@example.test'};},
@@ -387,7 +396,27 @@ const {chromium}=require('playwright-core');
       await page.getByPlaceholder('Zapisane — pozostaw puste, aby zachować').waitFor();
       const credentialsOverflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
       assert.equal(credentialsOverflow,0,'Keychain must not overflow horizontally');
-      await page.getByRole('button',{name:'Vaultwarden · Off',exact:true}).click();
+      await page.getByRole('button',{name:'Vaultwarden',exact:true}).click();
+      const directToggle=page.getByRole('checkbox',{name:'Enable direct Vaultwarden integration'});
+      await directToggle.waitFor();
+      assert.equal(await directToggle.isChecked(),false);
+      await directToggle.click();
+      await page.getByRole('dialog').getByRole('button',{name:'Enable',exact:true}).click();
+      await page.getByRole('button',{name:'Install CLI',exact:true}).click();
+      await page.getByLabel('Server address',{exact:true}).fill('https://vault.fixture.example');
+      await page.getByLabel('Email',{exact:true}).fill('fixture@example.test');
+      await page.getByLabel('Master password',{exact:true}).fill('fixture-only-master');
+      await page.getByLabel('Authenticator code (optional)',{exact:true}).fill('123456');
+      await page.getByRole('button',{name:'Sign in',exact:true}).click();
+      await page.getByRole('button',{name:/Direct fixture login/}).waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.__directLogin),{server:'https://vault.fixture.example',email:'fixture@example.test',matched:true,codeMatched:true});
+      assert.equal(await page.evaluate(()=>window.__vaultCalls()),0,'Direct Vaultwarden must not contact the Sync Server vault');
+      await page.getByRole('button',{name:'Lock / sign out',exact:true}).click();
+      await page.getByRole('button',{name:'Sign in',exact:true}).waitFor();
+      assert.equal(await page.getByLabel('Master password',{exact:true}).inputValue(),'');
+      await directToggle.click();
+      await page.getByRole('button',{name:'Install CLI',exact:true}).waitFor({state:'detached'});
+      await page.getByRole('button',{name:'Vaultwarden via Sync · Off',exact:true}).click();
       const enableVault=page.getByRole('checkbox',{name:'Enable Vaultwarden integration'});
       await enableVault.waitFor();
       assert.equal(await enableVault.isChecked(),false);
@@ -413,7 +442,7 @@ const {chromium}=require('playwright-core');
       await page.getByRole('dialog').getByRole('button',{name:'Move to trash',exact:true}).click();
       await page.getByRole('button',{name:/Fixture renamed login/}).waitFor({state:'detached'});
       await enableVault.click();
-      await page.getByRole('button',{name:'Vaultwarden · Off',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Vaultwarden via Sync · Off',exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:/Lab SSH/}).count(),0);
       const vaultOverflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
       assert.equal(vaultOverflow,0,'Vaultwarden manager must not overflow horizontally');

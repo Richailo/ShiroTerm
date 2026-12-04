@@ -31,6 +31,7 @@ export interface SshKeyInput {Name:string;synced:boolean;syncPassphrase:boolean;
 export interface Profiles {Sessions:Host[];Folders:Folder[];Credentials:Credential[];Macros:Snippet[];
   SshKeys?:SshKey[];ConnectionPresets?:SerialPreset[];imported:boolean}
 export interface VaultServerStatus {enabled?:boolean;configured:boolean;connected:boolean;server:string;account:string;lastSync:number;lastAttempt:number;lastError:string;expiresInSeconds:number;itemCount:number;syncIntervalSeconds:number}
+export interface DirectVaultStatus extends VaultServerStatus {enabled:boolean;supported:boolean;installed:boolean;cliVersion:string;sessionId:string}
 export interface VaultServerItem {id:string;name:string;username:string;revisionDate:string;organization:boolean;reprompt?:boolean}
 export interface VaultWriteResult {id:string;name:string;revisionDate:string}
 export interface ProfileVault {id:string;name:string;kind:'personal'|'private';revision:number;updated:number;created:number}
@@ -124,6 +125,19 @@ export interface ShiroBridge {
   syncResolveLocal(themes:import('./terminal-themes').TerminalThemePreferences):Promise<SyncStatus>;
   syncHistory():Promise<SyncVersion[]>;
   syncRestoreVersion(revision:number):Promise<SyncStatus>;
+  vaultDirectStatus():Promise<DirectVaultStatus>;
+  vaultDirectSetEnabled(value:boolean):Promise<boolean>;
+  vaultDirectInstall():Promise<boolean>;
+  vaultDirectLogin(input:{server:string;email:string;password:string;code?:string}):Promise<boolean>;
+  vaultDirectLock():Promise<boolean>;
+  vaultDirectCertificateInfo(server:string):Promise<{subject:string;fingerprint:string;validTo:string}|null>;
+  vaultDirectCertificateImport(server:string):Promise<{subject:string;fingerprint:string;validTo:string}|null>;
+  vaultDirectCertificateRemove(server:string):Promise<boolean>;
+  vaultDirectItems(id:string):Promise<{items:VaultServerItem[]}>;
+  vaultDirectRefresh(id:string):Promise<VaultServerStatus>;
+  vaultDirectCreate(id:string,input:{name:string;username:string;password:string}):Promise<VaultWriteResult>;
+  vaultDirectUpdate(id:string,input:{itemId:string;name:string;username:string;password?:string;expectedRevision:string}):Promise<VaultWriteResult>;
+  vaultDirectDelete(id:string,input:{itemId:string;expectedRevision:string}):Promise<{deleted:boolean;id:string}>;
   vaultEnabled():Promise<boolean>;
   vaultSetEnabled(enabled:boolean):Promise<boolean>;
   vaultDeleteItem(input:{itemId:string;expectedRevision:string}):Promise<{deleted:boolean;id:string}>;

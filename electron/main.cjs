@@ -7,6 +7,7 @@ const {Store}=require('./storage.cjs');
 const {registerSshKeys}=require('./ssh-key-actions.cjs');
 const {Updater,registerUpdates}=require('./updater.cjs');
 const {SyncClient}=require('./sync.cjs');
+const {DirectVaultwarden}=require('./vaultwarden-direct.cjs');
 const {Connections}=require('./ssh.cjs');
 const fileCommander=require('./file-commander.cjs');
 const sftpEditor=require('./commander-editor.cjs');
@@ -76,6 +77,30 @@ app.whenReady().then(()=>{
   registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWindow:()=>win,getSerial:()=>serial,
     externalStarted:()=>{launchedExternal=true;}});
   sync=new SyncClient(store);
+  const directVault=new DirectVaultwarden(store.dir);
+  app.once('will-quit',()=>directVault.close());
+  ipcMain.handle('vault-direct:status',()=>directVault.status());
+  ipcMain.handle('vault-direct:set-enabled',(_event,value)=>directVault.setEnabled(value));
+  ipcMain.handle('vault-direct:install',()=>directVault.install());
+  ipcMain.handle('vault-direct:login',(_event,input)=>directVault.login(input));
+  ipcMain.handle('vault-direct:lock',()=>directVault.lock());
+  ipcMain.handle('vault-direct:certificate-info',(_event,server)=>directVault.certificateInfo(server));
+  ipcMain.handle('vault-direct:certificate-remove',(_event,server)=>directVault.removeCertificate(server));
+  ipcMain.handle('vault-direct:certificate-import',async(_event,server)=>{
+    const result=await dialog.showOpenDialog(win,{title:'Choose the public Vaultwarden CA certificate',properties:['openFile'],
+      filters:[{name:'Certificate',extensions:['pem','crt','cer','der']}]});
+    if(result.canceled)return null;
+    const fs=require('node:fs');const file=result.filePaths[0];
+    if(fs.statSync(file).size>262144)throw Error('Certificate file is too large.');
+    return directVault.importCertificate(server,fs.readFileSync(file),async pems=>{
+      const certificates=pems.map(pem=>new (require('node:crypto').X509Certificate)(pem));
+      const confirmed=await dialog.showMessageBox(win,{type:'question',title:'Trust Vaultwarden certificate?',message:server,
+        detail:certificates.map(cert=>cert.subject+'\nSHA-256: '+cert.fingerprint256+'\nValid until: '+cert.validTo).join('\n\n'),
+        buttons:['Trust','Cancel'],defaultId:1,cancelId:1,noLink:true});
+      return confirmed.response===0;
+    });
+  });
+  ipcMain.handle('vault-direct:action',(_event,id,kind,input)=>directVault.action(id,kind,input));
   sync.onRestored=state=>{
     if(win&&!win.isDestroyed()&&!win.webContents.isDestroyed())
       win.webContents.send('sync:restored',state);

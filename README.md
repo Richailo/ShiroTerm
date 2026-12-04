@@ -347,3 +347,9 @@ existing server-side Bitwarden CLI: the trusted Sync Server can decrypt the
 unlocked Vaultwarden data. It is separate from ShiroTerm profile E2EE. Server
 management capability 1 is required. Deletion is a soft delete; revision checks
 reduce stale edits/deletes but cannot eliminate concurrent external CLI changes.
+
+### Direct Vaultwarden login (optional)
+
+In **Keychain → Vaultwarden**, enable direct integration and install the verified official Bitwarden OSS CLI on demand. The installer pins the release version, archive size and SHA-256; it never downloads or executes arbitrary URLs. Enter your own HTTPS Vaultwarden server origin, email, master password and optional six-digit authenticator code. No ShiroTerm Sync Server login is needed. A private CA or self-signed certificate can be imported and verified explicitly for that server. TLS validation is never disabled. Linux requires the system unzip utility.
+
+The local CLI receives the master password and session key through its own child environment, not the command line. The official CLI accepts the short-lived TOTP code as a command-line option. Like any local password manager, this cannot protect against malware running as the same user. A fresh isolated CLI cache is created per login and removed on lock, expiry or app exit on a best-effort basis; the session key is not persisted by ShiroTerm. The local session expires after 60 minutes. Direct mode manages personal login entries, while existing SSH/SFTP references via Sync Server remain a separate mode. Other item types, direct SSH links, and non-TOTP MFA are not implemented. Use the official Vaultwarden web app for those operations.
