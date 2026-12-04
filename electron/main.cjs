@@ -1,5 +1,7 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,safeStorage,dialog,session,clipboard,shell}=require('electron');
+const {app,BrowserWindow,ipcMain,safeStorage,dialog:nativeDialog,session,clipboard,shell}=require('electron');
+const {createAppDialog}=require('./app-dialog.cjs');
+const dialog=createAppDialog(nativeDialog,ipcMain);
 const path=require('node:path');
 const {Store}=require('./storage.cjs');
 const {registerSshKeys}=require('./ssh-key-actions.cjs');
