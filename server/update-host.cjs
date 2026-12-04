@@ -18,6 +18,7 @@ async function writeAtomic(file,value,mode=0o600){
   const temp=file+'.'+crypto.randomUUID()+'.tmp';
   try{
     await fs.writeFile(temp,value,{mode,flag:'wx'});
+    await fs.chmod(temp,mode); // systemd's restrictive umask must not hide public status from the web service.
     await fs.rename(temp,file);
   }finally{await fs.rm(temp,{force:true});}
 }
