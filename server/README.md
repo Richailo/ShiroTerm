@@ -341,7 +341,11 @@ with root ownership and no service-account write access. Create separate root-ow
 private (0700) and status (0755) directories and a queue writable only by the
 service account; configure `SHIROTERM_UPDATE_INBOX` and
 `SHIROTERM_UPDATE_STATUS` in the unprivileged service. Adapt the worker's
-ReadWritePaths to the actual dedicated directories, and enable its timer.
+ReadWritePaths to the actual dedicated directories, install the native unit as
+`shiroterm-updater.service`, and enable `shiroterm-updater.timer`. With
+`autoCheckHours: 6`, the worker checks every six hours without installing;
+installation still requires administrator confirmation. The systemd runtime
+directory prevents a stale lock after the worker stops.
 Only authenticated administrators can request checks and explicitly install a
 verified release from the web console. The service never receives root access.
 
