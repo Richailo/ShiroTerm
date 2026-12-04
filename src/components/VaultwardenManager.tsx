@@ -6,8 +6,8 @@ import {confirmAction} from '../dialogs';
 type Draft={item?:VaultServerItem;name:string;username:string;password:string};
 const empty=():Draft=>({name:'',username:'',password:''});
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
-export default function VaultwardenManager({status,items,credentials,refresh,onChange}:{
-  status:VaultServerStatus|null;items:VaultServerItem[];credentials:Credential[];
+export default function VaultwardenManager({status,loadError,items,credentials,refresh,onChange}:{
+  status:VaultServerStatus|null;loadError:string;items:VaultServerItem[];credentials:Credential[];
   refresh:()=>Promise<void>;onChange:()=>Promise<void>;
 }){
   const [query,setQuery]=useState('');
@@ -67,6 +67,8 @@ export default function VaultwardenManager({status,items,credentials,refresh,onC
     <div className="keychain-fields">
       <label className="check-row"><input type="checkbox" checked={enabled} disabled={busy||status===null}
         onChange={toggle}/> Enable Vaultwarden integration</label>
+      {status===null&&<button className="secondary-button" disabled={busy} onClick={()=>void run(refresh)}><RefreshCw size={15}/> Retry status</button>}
+      {loadError&&<div className="inline-error" role="alert">{loadError}</div>}
       <p className="info-note">Off by default on each device and Sync account. Unlock in the trusted Sync Server console. The server handles decrypted Vaultwarden credentials; this is not ShiroTerm E2EE storage.</p>
       {enabled&&<>
         <div className="keychain-vault-status">
