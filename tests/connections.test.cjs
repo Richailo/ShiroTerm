@@ -248,12 +248,12 @@ test('WinBox password actions use local encrypted storage and never return plain
   registerConnectionActions({ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},dialog:{},shell:{},
     clipboard:{writeText:text=>{value=text;},readText:()=>value,clear:()=>{value='';}},
     store:{config:{Sessions:[host]},passwordForHost:h=>{assert.equal(h,host);return fixturePassword;},
-      savePassword:(id,password)=>{assert.equal(id,host.Id);assert.equal(password,'');removed=true;}},
+      readPassword:()=>'',saveWinBoxPassword:(id,password,version)=>{assert.equal(id,host.Id);assert.equal(password,'');assert.equal(version,'');removed=true;}},
     getWindow:()=>null,getSerial:()=>null,externalStarted:()=>{}});
   const copy=handlers.get('winbox:copy-password'),forget=handlers.get('winbox:forget-password');
   assert.equal(await copy(null,host.Id),true);
   assert.equal(value,fixturePassword);
   assert.throws(()=>copy(null,'missing'),/not found/);
-  assert.equal(await forget(null,host.Id),true);assert.ok(removed);
+  assert.equal(await forget(null,host.Id,''),true);assert.ok(removed);
   assert.throws(()=>forget(null,'missing'),/not found/);
 });
