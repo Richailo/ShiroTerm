@@ -21,7 +21,7 @@ const names:Record<string,string>={
 export const PLATFORM_OPTIONS=Object.entries(names);
 export const platformFor=(host:Host)=>
   host.PlatformOverride||(host.Protocol==='WINBOX'?'routeros':host.DetectedPlatform)||
-  (host.Protocol==='WINBOX'?'routeros':host.Protocol==='RDP'?'windows':'unknown');
+  (host.Protocol==='RDP'?'windows':'unknown');
 export const platformName=(id:string)=>names[id]||'Unknown system';
 type Logo={path:string;hex:string};
 const logos:Record<string,Logo>={
