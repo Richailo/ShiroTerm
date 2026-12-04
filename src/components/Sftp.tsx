@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent,type MouseEvent} from 'react';
 import {Folder,FolderPlus,FileText,ArrowUp,RefreshCw,Download,Upload,
   HardDrive,Pencil,Trash2,X,AlertTriangle,Monitor,Server,
@@ -150,7 +151,7 @@ export default function Sftp({sessionId}:{sessionId:string}){
     if(!selection.length||busy||!connected)return;
     const rootCollisions=selection.filter(name=>entries[target].some(x=>x.name===name));
     const overwrite=rootCollisions.length>0;
-    if(overwrite&&!confirm('Replace or merge '+rootCollisions.length+
+    if(overwrite&&!await confirmAction('Replace or merge '+rootCollisions.length+
       ' existing destination item(s)? Existing files may be overwritten.'))return;
     setBusy(true);setError('');setNote('');setProgress(null);setContext(null);
     const label=selection.length===1?selection[0]:selection.length+' items';
@@ -162,7 +163,7 @@ export default function Sftp({sessionId}:{sessionId:string}){
       try{result=await perform(overwrite);}
       catch(e){
         if(!overwrite&&/confirm overwrite|already exists/i.test(explain(e))&&
-          confirm('A destination file already exists in a subfolder. Replace existing files?'))
+          await confirmAction('A destination file already exists in a subfolder. Replace existing files?'))
           result=await perform(true);
         else throw e;
       }
@@ -189,7 +190,7 @@ export default function Sftp({sessionId}:{sessionId:string}){
       try{result=await perform(false);}
       catch(e){
         if(/confirm overwrite|already exists/i.test(explain(e))&&
-           confirm('Files already exist on the remote server. Overwrite them?'))
+           await confirmAction('Files already exist on the remote server. Overwrite them?'))
           result=await perform(true);
         else throw e;
       }

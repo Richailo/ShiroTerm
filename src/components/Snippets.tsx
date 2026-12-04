@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useRef,useState} from 'react';
 import {Check,Clipboard,FileCode2,Plus,Save,Trash2} from 'lucide-react';
 import type {Snippet} from '../types';
@@ -20,7 +21,7 @@ export default function Snippets({items,onChange}:{
     }catch(e){setError(String(e));}
   };
   const remove=async()=>{
-    if(!current||!confirm('Delete this snippet?'))return;
+    if(!current||!await confirmAction('Delete this snippet?'))return;
     try{await window.shiro.removeSnippet(current.Id,baseRecord.current);
       onChange(items.filter(x=>x.Id!==current.Id));setCurrent(null);}
     catch(e){setError(String(e));}

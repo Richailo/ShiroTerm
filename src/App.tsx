@@ -1,3 +1,4 @@
+import {confirmAction} from './dialogs';
 import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {
   Activity,ArrowLeftRight,Check,ChevronDown,ChevronRight,Cloud,CloudOff,
@@ -128,7 +129,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
     finally{setSaving(false);}
   };
   const remove=async()=>{
-    if(!confirm('Delete this host? The original WinForms profile will not be modified.'))return;
+    if(!await confirmAction('Delete this host from the vault?','Delete host','Delete'))return;
     try{await window.shiro.removeHost(draft.Id,baseRecord.current);onDeleted(draft.Id);}
     catch(e){setError(String(e));}
   };
@@ -319,6 +320,17 @@ export default function App(){
   const tabPointerRef=useRef<{id:string;x:number;y:number;dragging:boolean;target:string|null}|null>(null);
   const suppressTabClickRef=useRef<string|null>(null);
   const [notice,setNotice]=useState('');
+  useEffect(()=>{
+    let last='';
+    const notify=(state:import('./types').UpdateStatus)=>{
+      if(state.phase==='available'&&state.preferences.notifications&&state.latest&&state.latest!==last){
+        last=state.latest;setNotice('ShiroTerm '+state.latest+' is available. Open Check for Updates to install it.');
+      }
+    };
+    const unsubscribe=window.shiro.onUpdateStatus?.(notify);
+    void window.shiro.updateStatus?.().then(notify).catch(()=>{});
+    return()=>unsubscribe?.();
+  },[]);
   const [winBoxHelp,setWinBoxHelp]=useState(false);
   const [verify,setVerify]=useState<SshEvent|null>(null);
   const [themePrefs,setThemePrefs]=useState<TerminalThemePreferences>(readThemePreferences);
@@ -518,7 +530,7 @@ export default function App(){
   };
   const deleteFromMenu=async(host:Host)=>{
     setHostMenu(null);
-    if(!window.confirm('Delete '+(host.Name||host.Host)+'? This does not touch the legacy WinForms profile.'))return;
+    if(!await confirmAction('Delete '+(host.Name||host.Host)+' from the vault?','Delete host','Delete'))return;
     try{await window.shiro.removeHost(host.Id,host);onDeleted(host.Id);}
     catch(error){setNotice(error instanceof Error?error.message:String(error));}
   };
@@ -554,7 +566,7 @@ export default function App(){
     }
     if(host.Protocol==='TELNET'||host.Protocol==='SERIAL'){
       setHostMenu(null);
-      if(host.Protocol==='TELNET'&&!window.confirm(
+      if(host.Protocol==='TELNET'&&!await confirmAction(
         'Telnet is unencrypted: commands and passwords can be read on the network. Connect anyway?'))return;
       if(host.Protocol==='SERIAL'&&!host.SerialPort){
         selectHost(host);setNotice('Choose a local serial port first.');return;
@@ -651,11 +663,11 @@ export default function App(){
     setTabMenu({id,x:Math.max(8,Math.min(x,window.innerWidth-222)),
       y:Math.max(8,Math.min(y,window.innerHeight-235))});
   };
-  const closeTabGroup=(id:string,scope:CloseScope)=>{
+  const closeTabGroup=async(id:string,scope:CloseScope)=>{
     const ids=sessionIdsToClose(sessions,id,scope);
     setTabMenu(null);
     if(!ids.length)return;
-    if(ids.length>1&&!window.confirm('Close '+ids.length+' open sessions? Their SSH/Telnet connections will be disconnected.'))return;
+    if(ids.length>1&&!await confirmAction('Close '+ids.length+' open sessions? Their SSH/Telnet connections will be disconnected.'))return;
     if(ids.length===1){closeTab(ids[0]);return;}
     for(const itemId of ids){
       void window.shiro.disconnect(itemId).catch(()=>{});
@@ -671,7 +683,7 @@ export default function App(){
     const hotkeys=(event:KeyboardEvent)=>{
       if(event.defaultPrevented||!event.ctrlKey||event.metaKey||event.altKey)return;
       if(authentication||verify||document.querySelector(
-        '.credential-modal,.modal-overlay,.sftp-dialog-backdrop'))return;
+        '.credential-modal,.modal-overlay,.sftp-dialog-backdrop,dialog[open]'))return;
       if(event.key==='Tab'){
         event.preventDefault();
         setTabMenu(null);

@@ -222,6 +222,14 @@ const {chromium}=require('playwright-core');
       assert.equal(await page.evaluate(()=>window.__savedHost?.Favorite),false,
         'Context menu must update favorites in saved profiles');
       await firstHost.click({button:'right'});
+      await page.getByRole('menuitem',{name:'Delete host'}).click();
+      const deleteDialog=page.locator('dialog.shiro-dialog');
+      await deleteDialog.getByRole('heading',{name:'Delete host'}).waitFor();
+      assert.equal(await deleteDialog.locator('button:focus').textContent(),'Cancel');
+      await page.keyboard.press('Escape');
+      await deleteDialog.waitFor({state:'hidden'});
+      await firstHost.waitFor();
+      await firstHost.click({button:'right'});
       await page.getByRole('menuitem',{name:/Edit host/}).click();
       assert.equal(await page.locator('.host-inspector.open').count(),1,
         'Context menu Edit must open Host Details');
@@ -678,12 +686,11 @@ const {chromium}=require('playwright-core');
         window.__lastTerminalWrite=null;
       });
       await terminalArea.click({button:'right',position:{x:115,y:90}});
-      const rejection=page.waitForEvent('dialog').then(async dialog=>{
-        assert.match(dialog.message(),/multiple lines/);
-        await dialog.dismiss();
-      });
       await pasteOption.click();
-      await rejection;
+      const confirmation=page.locator('dialog.shiro-dialog');
+      await confirmation.getByText(/multiple lines/).waitFor();
+      await confirmation.getByRole('button',{name:'Cancel',exact:true}).click();
+      await confirmation.waitFor({state:'hidden'});
       assert.equal(await page.evaluate(()=>window.__lastTerminalWrite),null,
         'Declined multiline paste must not send any input');
       await page.screenshot({path:path.join(outputs,'app-theme-'+width+'.png')});
@@ -723,8 +730,8 @@ const {chromium}=require('playwright-core');
       assert.equal(await page.evaluate(()=>window.__openedRdp),'test-6');
       assert.equal(await page.locator('.title-tabs .title-tab').count(),tabCountBeforeRdp,
         'Native RDP must not create a fake SSH terminal tab');
-      page.on('dialog',dialog=>dialog.accept());
       await telnetCard.dblclick();
+      await page.locator('dialog.shiro-dialog').getByRole('button',{name:'Continue',exact:true}).click();
       await page.getByText('Unencrypted',{exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>window.__lastTelnet?.id),'test-7');
       assert.equal(await page.locator('.session-bar button').filter({hasText:'SFTP'}).count(),0,

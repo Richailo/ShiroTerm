@@ -132,10 +132,7 @@ class Updater {
         this.phase='current';return this.emit();
       }
       this.phase='available';this.emit();
-      if(!manual&&this.preferences.notifications&&this.Notification.isSupported()){
-        try{new this.Notification({title:'ShiroTerm update available',body:'Version '+latest+' is ready to download.'}).show();}
-        catch{}
-      }
+      // The renderer displays update notifications in the application, not as OS toasts.
       if(!manual&&this.preferences.autoDownload)return await this.download();
     }catch(error){this.phase='error';this.error=error.message;}
     return this.emit();

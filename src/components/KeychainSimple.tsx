@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useEffect,useRef,useState} from 'react';
 import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2,ExternalLink} from 'lucide-react';
 import type {Credential,Host,Session,SshKey,VaultServerItem,VaultServerStatus} from '../types';
@@ -81,7 +82,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     finally{setBusy(false);}
   };
   const remove=async()=>{
-    if(!selected||!confirm('Usunąć to poświadczenie i odłączyć je od hostów?'))return;
+    if(!selected||!await confirmAction('Usunąć to poświadczenie i odłączyć je od hostów?'))return;
     setBusy(true);setError('');setMessage('');
     try{
       await window.shiro.removeCredential(selected.Id,baseRecord.current);
@@ -102,7 +103,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       setError('Nie można zmienić tego wpisu. Odśwież Vaultwarden i wybierz osobisty login.');
       return;
     }
-    if(!confirm((linked?'Zaktualizować':'Utworzyć')+' login w Vaultwarden dla '+selected.Name+'?'))return;
+    if(!await confirmAction((linked?'Zaktualizować':'Utworzyć')+' login w Vaultwarden dla '+selected.Name+'?'))return;
     setVaultBusy(true);setError('');setMessage('');
     try{
       const body={name:selected.Name.trim(),username:selected.User.trim(),

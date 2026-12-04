@@ -5,6 +5,38 @@ let latestServerRelease='';
 let historyVersion=null,historyGeneration=0,vaultRefreshBusy=false,vaultListKey='';
 const pendingCode=new URL(location.href).searchParams.get('code')||'';
 if(location.search)history.replaceState(null,'','/console');
+const dialogQueue=[];
+let dialogActive=false;
+function confirmAction(message,title='Confirm action',label='Continue'){
+  return new Promise(resolve=>{
+    dialogQueue.push({message,title,label,resolve});if(!dialogActive)showNextDialog();
+  });
+}
+function showNextDialog(){
+  const item=dialogQueue.shift();
+  if(!item){dialogActive=false;return;}
+  dialogActive=true;
+  const panel=document.createElement('dialog');panel.className='app-confirm';
+  panel.setAttribute('aria-labelledby','confirm-heading');
+  panel.setAttribute('aria-describedby','confirm-message');
+  const title=document.createElement('h2');title.id='confirm-heading';title.textContent=item.title;
+  const message=document.createElement('p');message.id='confirm-message';message.textContent=item.message;
+  const actions=document.createElement('div');actions.className='actions';
+  const cancel=document.createElement('button');cancel.type='button';cancel.className='secondary';cancel.textContent='Cancel';
+  const accept=document.createElement('button');accept.type='button';accept.className='confirm-danger';accept.textContent=item.label;
+  const previous=document.activeElement;let finished=false;
+  function finish(ok){
+    if(finished)return;finished=true;
+    if(panel.open)panel.close();panel.remove();
+    if(previous instanceof HTMLElement&&previous.isConnected)previous.focus();
+    item.resolve(ok);queueMicrotask(showNextDialog);
+  }
+  cancel.addEventListener('click',()=>finish(false));accept.addEventListener('click',()=>finish(true));
+  panel.addEventListener('cancel',e=>{e.preventDefault();finish(false);});
+  panel.addEventListener('close',()=>finish(false));
+  actions.append(cancel,accept);panel.append(title,message,actions);document.body.append(panel);
+  try{panel.showModal();cancel.focus();}catch{finish(false);}
+}
 function notice(message,error=false){$('notice').textContent=message;$('notice').classList.toggle('error',error);$('notice').hidden=!message;}
 async function api(route,body){
   const response=await fetch(route,{method:body===undefined?'GET':'POST',credentials:'same-origin',
@@ -47,7 +79,7 @@ async function refreshDevices(){
   for(const device of data.devices)$('devices').append(row(device.label,
     'Authorized '+new Date(device.created*1000).toLocaleDateString()+' · expires '+new Date(device.expires*1000).toLocaleDateString(),
     'Revoke',async()=>{
-      if(!confirm('Revoke access for '+device.label+'?'))return;
+      if(!await confirmAction('Revoke access for '+device.label+'?','Revoke device','Revoke'))return;
       await api('/console/api/device/revoke',{id:device.id});await refreshDevices();notice('Device access revoked.');
     }));
   if(!data.devices.length)empty($('devices'),'No desktops have been authorized yet.');
@@ -67,7 +99,7 @@ async function refreshVaultHistory(){
     $('vault-history').append(row('Version '+item.revision+(current?' · Current':''),
       new Date(item.updated*1000).toLocaleString()+' · '+item.actor+restored,
       current?'':'Restore',async()=>{
-        if(!confirm('Restore version '+item.revision+'? A new encrypted revision will be created and unlocked desktops will reconcile it automatically.'))return;
+        if(!await confirmAction('Restore version '+item.revision+'? A new encrypted revision will be created and unlocked desktops will reconcile it automatically.','Restore version','Restore'))return;
         try{
           await api('/console/api/vault-restore',{vaultId:id,revision:item.revision,expected_revision:data.revision});
           notice('Version restored as a new revision.');
@@ -116,7 +148,7 @@ async function refreshUsers(){
   for(const user of data.users)$('users').append(row(user.username,
     (user.admin?'Administrator':'User')+(user.enabled?'':' · disabled'),
     user.username!==session.user?(user.enabled?'Disable':'Enable'):'',async()=>{
-      if(user.enabled&&!confirm('Disable '+user.username+' and revoke their connected devices?'))return;
+      if(user.enabled&&!await confirmAction('Disable '+user.username+' and revoke their connected devices?','Disable account','Disable'))return;
       await api('/console/api/user/'+(user.enabled?'disable':'enable'),{username:user.username});
       await refreshUsers();notice(user.enabled?'Account disabled.':'Account enabled.');
     }));
@@ -153,8 +185,8 @@ $('updates-check').addEventListener('click',event=>void action(event.currentTarg
   await api('/console/api/updates/check',{});notice('Update check queued.');
 }));
 $('updates-install').addEventListener('click',event=>void action(event.currentTarget,async()=>{
-  if(!window.confirm('Install signed ShiroTerm Server '+latestServerRelease+
-    '? Synchronization will pause while the service restarts.'))return;
+  if(!await confirmAction('Install signed ShiroTerm Server '+latestServerRelease+
+    '? Synchronization will pause while the service restarts.','Install update','Install'))return;
   await api('/console/api/updates/install',{version:latestServerRelease});notice('Server update queued.');
 }));
 setInterval(()=>{if(session.admin)void refreshUpdates().catch(()=>{});},5000);

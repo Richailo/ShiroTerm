@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useEffect,useRef,useState,type MouseEvent} from 'react';
 import {Check,Copy,ClipboardCopy,ClipboardPaste,AlertCircle} from 'lucide-react';
 import {Terminal as Xterm,type IDisposable} from '@xterm/xterm';
@@ -58,7 +59,7 @@ export default function Terminal({sessionId,active,themeId,onEvent,serial=false}
       if(!data){setPasteError('Clipboard is empty');return;}
       // Without bracketed paste, newlines can execute remote commands.
       // Ask first rather than silently executing multiple shell lines.
-      if(/[\r\n]/.test(data)&&!window.confirm(
+      if(/[\r\n]/.test(data)&&!await confirmAction(
         'Paste multiple lines into the terminal? Newlines may execute remote commands.'
       ))return;
       if(serial)await inputRef.current?.write(data,true);
