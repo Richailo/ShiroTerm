@@ -21,7 +21,7 @@ internal static class SecureWinBox {
     private static string Label(AutomationElement e) {
         string name = e.Current.Name ?? "";
         AutomationElement labeled = e.Current.LabeledBy;
-        if (labeled != null) name = labeled.Current.Name ?? name;
+        if (labeled != null && !String.IsNullOrWhiteSpace(labeled.Current.Name)) name = labeled.Current.Name;
         return name.Trim().TrimEnd(':');
     }
     private static bool Exact(string s, params string[] labels) {
@@ -36,7 +36,8 @@ internal static class SecureWinBox {
         result=pattern as ValuePattern;
         return result!=null;
     }
-    private static Form Locate(int pid,string host,string user) {
+    private static Form Locate(int pid,string host,string user,out string reason) {
+        reason="window-not-ready";
         var roots=AutomationElement.RootElement.FindAll(TreeScope.Children,
             new PropertyCondition(AutomationElement.ProcessIdProperty,pid));
         Form found=null;
@@ -57,20 +58,25 @@ internal static class SecureWinBox {
                     if(Exact(label,"Connect To","Connect to"))hosts.Add(e);
                     if(Exact(label,"Login","Username","User"))users.Add(e);
                 } else if(type==ControlType.Button && Exact(Label(e),"Connect"))buttons.Add(e);
-                else if(type==ControlType.CheckBox && Exact(Label(e),"Keep Password"))keep.Add(e);
+                else if(type==ControlType.CheckBox && Exact(Label(e),"Keep Password","Remember Password"))keep.Add(e);
             }
-            if(hosts.Count!=1||users.Count!=1||passwords.Count!=1||buttons.Count!=1||keep.Count!=1)continue;
+            // No fallback based on coordinates, focus, or global keyboard input.
+            if(passwords.Count!=1){reason="masked-field-not-unique";continue;}
+            if(keep.Count!=1){reason="remember-control-not-unique";continue;}
+            if(buttons.Count!=1){reason="connect-control-not-unique";continue;}
+            if(hosts.Count!=1||users.Count!=1){reason="identity-fields-not-unique";continue;}
             ValuePattern hv,uv,pv;object invoke,toggle;
             if(!Value(hosts[0],out hv)||!Value(users[0],out uv)||!Value(passwords[0],out pv)||
                pv.Current.IsReadOnly||!buttons[0].TryGetCurrentPattern(InvokePattern.Pattern,out invoke)||
-               !keep[0].TryGetCurrentPattern(TogglePattern.Pattern,out toggle)||
-               ((TogglePattern)toggle).Current.ToggleState!=ToggleState.Off)continue;
+               !keep[0].TryGetCurrentPattern(TogglePattern.Pattern,out toggle)){reason="unsupported-control-pattern";continue;}
+            if(((TogglePattern)toggle).Current.ToggleState!=ToggleState.Off){reason="remember-password-enabled";continue;}
             if(!String.Equals(hv.Current.Value,host,StringComparison.OrdinalIgnoreCase)||
-               !String.Equals(uv.Current.Value,user,StringComparison.Ordinal))continue;
-            if(found!=null)return null;
+               !String.Equals(uv.Current.Value,user,StringComparison.Ordinal)){reason="connection-identity-mismatch";continue;}
+            if(found!=null){reason="multiple-login-forms";return null;}
             found=new Form{Window=window,Host=hosts[0],User=users[0],Password=passwords[0],Connect=buttons[0],Keep=keep[0],
               HostValue=hv,UserValue=uv,PasswordValue=pv,Invoke=(InvokePattern)invoke};
         }
+        if(found!=null)reason="ready";
         return found;
     }
     private static bool Identity(Process process,string expected,long startTicks) {
@@ -81,6 +87,12 @@ internal static class SecureWinBox {
     }
     [STAThread]
     public static int Main(string[] args) {
+        if(args.Length==1 && args[0]=="--self-test") {
+            if(!Exact("remember password","Keep Password","Remember Password")||
+               !Exact("Keep Password","Keep Password","Remember Password")||
+               Exact("Show password","Keep Password","Remember Password"))return 7;
+            Console.WriteLine("WINBOX_AUTOFILL_LABELS_OK");return 0;
+        }
         if(args.Length!=4)return 2;
         try {
             int pid;long ticks;
@@ -89,13 +101,16 @@ internal static class SecureWinBox {
             if(String.IsNullOrEmpty(expected)||String.IsNullOrEmpty(args[2])||String.IsNullOrEmpty(args[3]))return 2;
             using(Process p=Process.GetProcessById(pid)) {
                 Form form=null;
-                for(int attempt=0;attempt<30;attempt++) {
-                    if(!Identity(p,expected,ticks))return 3;
-                    form=Locate(pid,args[2],args[3]);
+                string reason="window-not-ready";
+                var watch=Stopwatch.StartNew();
+                while(watch.ElapsedMilliseconds<2500) {
+                    if(!Identity(p,expected,ticks)){Console.WriteLine("REFUSED process-identity");return 3;}
+                    form=Locate(pid,args[2],args[3],out reason);
                     if(form!=null)break;
-                    Thread.Sleep(200);
+                    if(reason=="remember-password-enabled"||reason=="multiple-login-forms")break;
+                    Thread.Sleep(100);
                 }
-                if(form==null)return 4;
+                if(form==null){Console.WriteLine("REFUSED "+reason);return 4;}
                 Console.WriteLine("READY");Console.Out.Flush();
                 // Fixed length UTF-8 bytes through the anonymous pipe, not argv/env.
                 byte[] length=new byte[4];byte[] bytes=null;
@@ -106,7 +121,7 @@ internal static class SecureWinBox {
                         if(size<1||size>16384)return 5;
                         bytes=new byte[size];ReadExact(input,bytes);
                     }
-                    Form current=Locate(pid,args[2],args[3]);
+                    Form current=Locate(pid,args[2],args[3],out reason);
                     if(!Identity(p,expected,ticks)||current==null||
                        !Automation.Compare(form.Window,current.Window)||
                        !Automation.Compare(form.Password,current.Password)||
@@ -115,7 +130,7 @@ internal static class SecureWinBox {
                     current.PasswordValue.SetValue(password);
                     password=null;
                     // Revalidate the exact same target before clicking Connect.
-                    Form verified=Locate(pid,args[2],args[3]);
+                    Form verified=Locate(pid,args[2],args[3],out reason);
                     if(!Identity(p,expected,ticks)||verified==null||
                        !Automation.Compare(current.Window,verified.Window)||
                        !Automation.Compare(current.Password,verified.Password)||
@@ -127,7 +142,7 @@ internal static class SecureWinBox {
                     if(bytes!=null)Array.Clear(bytes,0,bytes.Length);
                 }
             }
-        } catch { return 6; }
+        } catch { Console.WriteLine("REFUSED automation-error");return 6; }
     }
     private static void ReadExact(Stream stream,byte[] buffer) {
         int offset=0;
