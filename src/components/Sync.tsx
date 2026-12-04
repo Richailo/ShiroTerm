@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useEffect,useState} from 'react';
 import {CloudDownload,CloudUpload,LockKeyhole,ShieldCheck,FolderLock,Plus} from 'lucide-react';
 import type {SyncStatus,SyncVersion,VaultServerStatus,ProfileVault} from '../types';
@@ -92,18 +93,18 @@ export default function Sync({onDownload}:{onDownload:(themes?:TerminalThemePref
   const setAuto=()=>void action(()=>window.shiro.syncAutoSet(!status?.autoEnabled),
     status?.autoEnabled?'Automatic synchronization disabled.':
       'Automatic synchronization enabled. Changes will be checked automatically.');
-  const keepLocal=()=>{
+  const keepLocal=async()=>{
     const description=(status?.autoConflicts||[]).slice(0,7)
       .map(c=>c.section+' / '+c.name).join(', ');
-    if(!confirm('Overwrite the newer server snapshot with this computer’s current profiles? '+
+    if(!await confirmAction('Overwrite the newer server snapshot with this computer’s current profiles? '+
       'Other devices may lose their changes in: '+description+'\n\nThis cannot be merged automatically.'))return;
     void action(()=>window.shiro.syncResolveLocal(readThemePreferences()),
       'Current computer profiles were explicitly saved to the server.');
   };
-  const restore=()=>{
+  const restore=async()=>{
     const revision=Number(restoreRevision);
     if(!Number.isSafeInteger(revision)||revision<1)return;
-    if(!confirm('Restore encrypted revision '+revision+' to the server AND replace local profile metadata? '+
+    if(!await confirmAction('Restore encrypted revision '+revision+' to the server AND replace local profile metadata? '+
       'The current server version will remain in history. A local backup will be created.'))return;
     void action(async()=>{
       const result=await window.shiro.syncRestoreVersion(revision);
@@ -111,13 +112,13 @@ export default function Sync({onDownload}:{onDownload:(themes?:TerminalThemePref
       setRestoreRevision('');return result;
     },'Historical revision restored to the server and this computer.');
   };
-  const upload=()=>{
+  const upload=async()=>{
     const overwrite=!!status?.remoteExists;
-    if(overwrite&&!confirm('Replace the encrypted snapshot on the server with this computer’s configuration? This does not merge changes.'))return;
+    if(overwrite&&!await confirmAction('Replace the encrypted snapshot on the server with this computer’s configuration? This does not merge changes.'))return;
     void action(()=>window.shiro.syncUpload(overwrite,readThemePreferences()),'Encrypted configuration uploaded successfully.');
   };
-  const download=()=>{
-    if(!confirm('Replace local host, folder, keychain metadata and snippet lists with the server snapshot? A local backup is made. Saved local passwords and private SSH keys are not replaced.'))return;
+  const download=async()=>{
+    if(!await confirmAction('Replace local host, folder, keychain metadata and snippet lists with the server snapshot? A local backup is made. Saved local passwords and private SSH keys are not replaced.'))return;
     void action(async()=>{const result=await window.shiro.syncDownload();await onDownload(result.themePreferences||undefined);return result;},
       'Configuration downloaded and decrypted. Local SSH keys and stored passwords were retained.');
   };
@@ -280,7 +281,7 @@ export default function Sync({onDownload}:{onDownload:(themes?:TerminalThemePref
             onClick={()=>void vaultAction(()=>window.shiro.vaultRefresh(),
               'Server synchronized its Vaultwarden cache.')}>Sync now</button>
           <button className="secondary-button" disabled={vaultBusy}
-            onClick={()=>{if(confirm('Lock this Vaultwarden session on the server for all connected ShiroTerm devices?'))
+            onClick={async()=>{if(await confirmAction('Lock this Vaultwarden session on the server for all connected ShiroTerm devices?'))
               void vaultAction(()=>window.shiro.vaultDisconnect(),
               'Vaultwarden session locked on the server.');}}>Disconnect Vaultwarden</button>
         </div>}
