@@ -45,8 +45,8 @@ function webFigUrl(host){
 }
 function candidatePaths(platform,env=process.env,home=os.homedir()){
   if(platform==='win32'){
-    const roots=[env.ProgramFiles,env['ProgramFiles(x86)'],env.LOCALAPPDATA].filter(Boolean);
-    return roots.flatMap(root=>['MikroTik','MikroTik\\WinBox','Programs\\WinBox','WinBox'].flatMap(dir=>
+    const roots=[env.ProgramFiles,env['ProgramFiles(x86)'],env.LOCALAPPDATA,env.USERPROFILE&&path.win32.join(env.USERPROFILE,'Downloads'),env.USERPROFILE&&path.win32.join(env.USERPROFILE,'Desktop'),home].filter(Boolean);
+    return roots.flatMap(root=>['','MikroTik','MikroTik\\WinBox','Programs\\WinBox','WinBox','WinBox_Windows','WinBox_Windows_arm64'].flatMap(dir=>
       ['WinBox.exe','WinBox64.exe'].map(file=>path.win32.join(root,dir,file))));
   }
   if(platform==='darwin')return ['/Applications/WinBox.app',path.posix.join(home,'Applications','WinBox.app')];
@@ -110,7 +110,84 @@ async function capabilities(file,{platform=process.platform,run=exec}={}){
   const positional=/\bconnect-to\b.*\busername\b/i.test(usage);
   return {version,arguments:positional,workspace:positional&&/\bpassword\b.*\bworkspace\b/i.test(usage)};
 }
-async function detect(settings,{override='',platform=process.platform,inspect=capabilities}={}){
+async function windowsDiscovery(run=exec,environment=process.env){
+  // Resolve only actual WinBox shortcuts and App Paths; never execute a shortcut or its arguments.
+  const script=String.raw`
+$ErrorActionPreference='SilentlyContinue'
+$paths=@()
+$roots=@(
+  (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
+  (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'),
+  [Environment]::GetFolderPath('Desktop'),
+  (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
+)
+$ws=New-Object -ComObject WScript.Shell
+foreach($root in $roots){
+  if($root -and (Test-Path -LiteralPath $root)){
+    foreach($link in (Get-ChildItem -LiteralPath $root -Filter '*winbox*.lnk' -File -Recurse | Select-Object -First 100)){
+      $target=$ws.CreateShortcut($link.FullName).TargetPath
+      if($target -match '(?i)\\winbox(?:64)?\.exe
+  if(override||settings.WinBoxPath){
+    const executable=await validateExecutable(override||settings.WinBoxPath,platform);
+    return {executable,...await inspect(executable,{platform}),download:DOWNLOAD};
+  }
+  if(settings.WinBoxAuto){
+    const extra=platform==='win32'?await discover():[];
+    for(const candidate of [...new Set([...extra,...candidatePaths(platform)])]){
+      const executable=await validateExecutable(candidate,platform).catch(()=>null);
+      if(executable)return {executable,...await inspect(executable,{platform}),download:DOWNLOAD};
+    }
+  }
+  return {executable:'',version:'',arguments:false,workspace:false,download:DOWNLOAD};
+}
+function launchArguments(profile,credential,settings,support){
+  const target=address(profile.Host,profile.Port??settings.WinBoxPort);
+  const username=String(profile.User||credential?.User||'').trim();
+  if(username.length>128||/^[+-]|[\x00-\x1f\x7f]/.test(username))throw Error('Invalid WinBox username.');
+  const selectedWorkspace=workspace(profile.WinBoxWorkspace||settings.WinBoxWorkspace);
+  const args=support.arguments?[target,...(username||selectedWorkspace&&support.workspace?[username]:[])]:[];
+  if(support.workspace&&selectedWorkspace)args.push('',selectedWorkspace);
+  return {target,username,workspaceApplied:!!(support.arguments&&support.workspace&&selectedWorkspace),args};
+}
+async function launch(candidate,description={args:[],target:'',username:''},{run=spawn}={}){
+  if(!candidate.executable)throw Error('MikroTik WinBox is not installed. Configure its path in Connections settings.');
+  return new Promise((resolve,reject)=>{
+    const child=run(candidate.executable,description.args,{cwd:path.dirname(candidate.executable),
+      shell:false,detached:true,stdio:'ignore',env:applicationEnvironment()});
+    child.once('error',()=>reject(Error('Could not launch the selected WinBox application.')));
+    child.once('spawn',()=>{
+      child.unref();
+      resolve({launched:true,pid:child.pid,target:description.target,username:description.username,
+        prefilled:description.args.length>0,workspaceApplied:!!description.workspaceApplied,version:candidate.version});
+    });
+  });
+}
+module.exports={DOWNLOAD,address,webFigUrl,candidatePaths,windowsDiscovery,validateExecutable,capabilities,detect,launchArguments,launch};
+){$paths+=$target}
+    }
+  }
+}
+foreach($hive in @('HKCU:','HKLM:')){
+  foreach($name in @('WinBox.exe','WinBox64.exe')){
+    $key=Join-Path $hive ('Software\Microsoft\Windows\CurrentVersion\App Paths\'+$name)
+    if(Test-Path -LiteralPath $key){$paths+=(Get-Item -LiteralPath $key).GetValue('')}
+  }
+}
+foreach($name in @('WinBox.exe','WinBox64.exe')){
+  $cmd=Get-Command $name -CommandType Application -ErrorAction SilentlyContinue
+  if($cmd){$paths+=$cmd.Source}
+}
+ConvertTo-Json -InputObject @($paths | Where-Object {$_} | Select-Object -Unique) -Compress
+`;
+  try{
+    const exe=path.win32.join(environment.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+    const {stdout}=await run(exe,['-NoProfile','-NonInteractive','-Command',script],
+      {env:applicationEnvironment(environment),timeout:5000,maxBuffer:65536,windowsHide:true});
+    const result=JSON.parse(stdout);
+    return Array.isArray(result)?result.filter(p=>typeof p==='string'&&path.win32.isAbsolute(p)).slice(0,100):[];
+  }catch{return [];}
+}
+async function detect(settings,{override='',platform=process.platform,inspect=capabilities,discover=windowsDiscovery}={}){
   if(override||settings.WinBoxPath){
     const executable=await validateExecutable(override||settings.WinBoxPath,platform);
     return {executable,...await inspect(executable,{platform}),download:DOWNLOAD};
