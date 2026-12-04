@@ -5,6 +5,7 @@ Description=Poll the isolated ShiroTerm update queue
 OnBootSec=60s
 OnUnitInactiveSec=60s
 AccuracySec=5s
+Unit=shiroterm-updater.service
 
 [Install]
 WantedBy=timers.target
