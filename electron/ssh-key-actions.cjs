@@ -2,6 +2,10 @@
 const fs=require('node:fs/promises');
 const {readPrivateKey}=require('./ssh-auth.cjs');
 const keys=require('./ssh-keys.cjs');
+const {equal}=require('./sync-merge.cjs');
+function checkMetadata(row,expected){
+  if(expected!==undefined&&!equal(keys.metadata(row),expected))throw Error('The SSH key changed on another device. Reopen the key before editing.');
+}
 const {installPublicKey}=require('./authorized-key.cjs');
 
 function registerSshKeys({ipcMain,dialog,clipboard,getWindow,store,getConnections}){
@@ -32,18 +36,24 @@ function registerSshKeys({ipcMain,dialog,clipboard,getWindow,store,getConnection
     try{return store.putSshKey(keys.createRecord(store.safeStorage,data,input));}
     finally{data.fill(0);}
   });
-  ipcMain.handle('sshkeys:edit',(_event,id,input)=>
-    store.putSshKey(keys.editRecord(store.safeStorage,store.sshKey(id),input)));
-  ipcMain.handle('sshkeys:remove',async(_event,id)=>{
+  ipcMain.handle('sshkeys:edit',(_event,id,input,expected)=>{
+    const row=store.sshKey(id);checkMetadata(row,expected);
+    return store.putSshKey(keys.editRecord(store.safeStorage,row,input));
+  });
+  ipcMain.handle('sshkeys:remove',async(_event,id,expected)=>{
     const checkVault=vaultGuard();
     const row=store.sshKey(id);
+    checkMetadata(row,expected);
     if(!await confirm('Delete '+row.Name+'?','This also removes its host assignments.','Delete'))return false;
     checkVault();
     if(store.sshKey(id)!==row)throw Error('The key changed. Review it and try again.');
     store.removeSshKey(id);
     return true;
   });
-  ipcMain.handle('sshkeys:assign',(_event,id,hosts)=>{store.assignSshKey(id,hosts);return true;});
+  ipcMain.handle('sshkeys:assign',(_event,id,hosts,expected)=>{
+    if(expected!==undefined&&!equal(store.config.Sessions.filter(h=>h.KeyId===id).map(h=>h.Id).sort(),[...expected].sort()))throw Error('Host assignments changed on another device. Review them again.');
+    store.assignSshKey(id,hosts);return true;
+  });
   ipcMain.handle('sshkeys:copy',(_event,id)=>{clipboard.writeText(store.sshKey(id).PublicKey);return true;});
   ipcMain.handle('sshkeys:export',async(_event,id,privateKey)=>{
     const checkVault=vaultGuard();
