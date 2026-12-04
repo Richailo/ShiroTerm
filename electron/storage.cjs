@@ -143,9 +143,10 @@ class Store {
   winBoxSecret(id){
     return (this.config.WinBoxSecrets||[]).find(row=>row.Id===id);
   }
-  saveWinBoxPassword(id,password,expectedVersion){
+  saveWinBoxPassword(id,password,expectedVersion,expectedHost){
     const host=this.config.Sessions.find(row=>row.Id===id&&row.Protocol==='WINBOX');
     if(!host)throw Error('WinBox host was not found.');
+    if(password)assertUnchanged(host,expectedHost,normalizeHost);
     if(typeof password!=='string'||password.length>4096)throw Error('Invalid WinBox password.');
     const previous=this.winBoxSecret(id);
     if(expectedVersion!==(previous?.Version||''))throw Error('The saved password changed on another device. Reopen this host.');
