@@ -23,30 +23,38 @@ test('no sync token or private passphrase survives logout',()=>{
   assert.equal(client.revision,null);
 });
 
-test('Vaultwarden access is routed through ShiroTerm Server, never a local CLI',async()=>{
-  const client=new SyncClient({});
+test('Vaultwarden access is routed through ShiroTerm Server, never a local CLI',async t=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiro-vault-route-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const client=new SyncClient({dir});
   await assert.rejects(client.vaultItems(),/Log in to Sync first/);
-  client.token='test-token';client.passphrase='test-independent-passphrase';
+  Object.assign(client,{token:'test-token',user:'test',endpoint:'https://fixture.example.test',passphrase:'test-independent-passphrase'});
   const calls=[];
   client.request=async(method,route,payload)=>{
     calls.push({method,route,payload});
+    if(route==='/v1/capabilities')return {vaultManagement:1};
     if(route==='/v1/vault/password')return {password:'runtime-only-secret'};
     if(route==='/v1/vault/items')return {items:[]};
     return {connected:true};
   };
+  assert.equal((await client.vaultStatus()).enabled,false);
+  assert.equal(calls.length,0);
+  await client.setVaultEnabled(true);
   await client.vaultStatus();
   assert.equal(client.vaultConnect,undefined,'Vaultwarden login must be browser-only');
   await client.vaultSync();
   await client.vaultItems();
-  assert.equal(await client.vaultPassword('id-placeholder'),'runtime-only-secret');
+  assert.equal(await client.vaultPassword('id-placeholder','admin'),'runtime-only-secret');
   await client.vaultDisconnect();
   await client.vaultCreateItem({name:'test',username:'admin',password:'dummy-test'});
   await client.vaultUpdateItem({itemId:'id',name:'test',username:'admin',password:'dummy',
     expectedRevision:'2026-10-01T12:00:00Z'});
+  await client.vaultDeleteItem({itemId:'id',expectedRevision:'2026-10-01T12:00:00Z'});
   assert.deepEqual(calls.map(c=>c.route),[
-    '/v1/vault/status','/v1/vault/sync',
-    '/v1/vault/items','/v1/vault/password','/v1/vault/disconnect',
-    '/v1/vault/item/create','/v1/vault/item/update']);
+    '/v1/capabilities','/v1/vault/status','/v1/vault/sync',
+    '/v1/vault/items','/v1/capabilities','/v1/vault/password','/v1/vault/disconnect',
+    '/v1/vault/item/create','/v1/vault/item/update','/v1/vault/item/delete']);
   assert.equal(client.status().connected,true);
 });
 
