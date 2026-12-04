@@ -36,6 +36,15 @@ async function trusted(file){
   const s=await fs.lstat(file);
   if(s.uid!==0||s.isSymbolicLink()||(s.mode&0o022))throw Error('Native updater paths must be root-owned and non-writable.');
 }
+async function verifyBackupTree(root){
+  const pending=[root];
+  while(pending.length){
+    const file=pending.pop(),stat=await fs.lstat(file);
+    if(stat.isSymbolicLink()||(!stat.isDirectory()&&!stat.isFile()))
+      throw Error('Unsupported file in native data backup.');
+    if(stat.isDirectory())for(const entry of await fs.readdir(file))pending.push(path.join(file,entry));
+  }
+}
 async function extractNative(artifact,destination,expandedSize,run=exec){
   await fs.mkdir(destination,{mode:0o700});
   await run('/usr/bin/python3',['-c',extractScript,artifact,destination,String(expandedSize)],{timeout:180000});
@@ -77,6 +86,7 @@ async function nativeAdapter(config,{retryHealth,run=exec}={}){
     try{
       await control('stop');stopped=true;
       await run('/bin/cp',['-a','--',data,backup],{timeout:600000});
+      await verifyBackupTree(backup);
       const database=path.join(backup,'shiroterm.sqlite');
       const stat=await fs.lstat(database);
       if(!stat.isFile()||stat.isSymbolicLink())throw Error('Invalid SQLite backup.');
