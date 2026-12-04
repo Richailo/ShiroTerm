@@ -32,8 +32,8 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     refreshInFlight.current=true;
     try{
       const status=await window.shiro.vaultStatus();
-      setVaultStatus(status);
-      setVaultItems(status.connected?(await window.shiro.vaultItems()).items:[]);
+      const rows=status.enabled&&status.connected?(await window.shiro.vaultItems()).items:[];
+      setVaultStatus(status);setVaultItems(rows);
     }catch(error){setVaultStatus(null);setVaultItems([]);if(!silent)setError(explain(error));throw error;}
     finally{refreshInFlight.current=false;}
   };
@@ -41,7 +41,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     void refreshVault().catch(()=>{});
     const unlisten=window.shiro.onSyncRestored(()=>void refreshVault().catch(()=>{}));
     void window.shiro.syncReady().then(state=>{
-      if(state.connected)void refreshVault().catch(()=>{}).catch(()=>{});
+      if(state.connected)void refreshVault().catch(()=>{});
     }).catch(()=>{});
     return()=>unlisten();
   },[]);
@@ -104,7 +104,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       <button className="secondary-button" aria-pressed={tab==='ssh'} onClick={()=>setTab('ssh')}>SSH Keys</button>
       <button className="secondary-button" aria-pressed={tab==='vaultwarden'} onClick={()=>{setTab('vaultwarden');void refreshVault().catch(()=>{});}}>Vaultwarden{vaultStatus?.enabled?'':' · Off'}</button>
     </div>
-    {tab==='vaultwarden'?<VaultwardenManager status={vaultStatus} items={vaultItems} credentials={items} refresh={()=>refreshVault()} onChange={onChange}/>:tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
+    {tab==='vaultwarden'?<VaultwardenManager status={vaultStatus} loadError={vaultStatus===null?error:''} items={vaultItems} credentials={items} refresh={()=>refreshVault()} onChange={onChange}/>:tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
       <aside className="keychain-list">
         <div className="keychain-list-title">Poświadczenia <span>{items.length}</span></div>
         {items.map(item=><button key={item.Id} className={'keychain-entry '+
