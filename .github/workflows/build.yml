@@ -260,4 +260,4 @@ jobs:
           sha256sum *.zip *.tar.gz *-setup.exe *.deb *.dmg > SHA256SUMS.txt
           flags=()
           if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$RELEASE_TAG" *.zip *.tar.gz *-setup.exe *.deb *.dmg SHA256SUMS.txt shiroterm-update.json shiroterm-update.json.sig --repo "$GITHUB_REPOSITORY" --title "ShiroTerm $RELEASE_TAG – Serial Console & MikroTik WinBox Integration" --notes-file ../RELEASE_NOTES.md --verify-tag "${flags[@]}"
+          gh release create "$RELEASE_TAG" *.zip *.tar.gz *-setup.exe *.deb *.dmg SHA256SUMS.txt shiroterm-update.json shiroterm-update.json.sig --repo "$GITHUB_REPOSITORY" --title "ShiroTerm $RELEASE_TAG – Automatic Vault Sync" --notes-file ../RELEASE_NOTES.md --verify-tag "${flags[@]}"
