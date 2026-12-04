@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useCallback,useEffect,useState} from 'react';
 import {Fingerprint,RefreshCw,Trash2} from 'lucide-react';
 import type {KnownHost} from '../types';
@@ -10,7 +11,7 @@ export default function KnownHosts(){
   },[]);
   useEffect(reload,[reload]);
   const remove=async(id:string)=>{
-    if(!confirm('Forget the trusted key for '+id+'? Next connection will require verification.'))return;
+    if(!await confirmAction('Forget the trusted key for '+id+'? Next connection will require verification.'))return;
     try{await window.shiro.removeKnownHost(id);reload();}
     catch(e){setError(String(e));}
   };
