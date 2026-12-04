@@ -68,8 +68,8 @@ function registerConnectionActions({ipcMain,dialog,shell,store,getWindow,getSeri
     return shell.openExternal(winbox.webFigUrl(host));
   });
 }
-async function saveHostWithPort(store,serial,input){
-  if(input?.Protocol!=='SERIAL')return store.saveHost(input);
+async function saveHostWithPort(store,serial,input,expected){
+  if(input?.Protocol!=='SERIAL')return store.saveHost(input,expected);
   const SerialPort=serialPath(input.SerialPort);
   const vault=store.activeVaultId;
   const previous=store.config.Sessions.find(item=>item.Id===input.Id);
@@ -78,6 +78,6 @@ async function saveHostWithPort(store,serial,input){
     throw Error('The host or active vault changed. Retry from the current host.');
   const found=ports.find(port=>port.path===SerialPort);
   const same=previous?.SerialPort===SerialPort?previous.SerialIdentity:'';
-  return store.saveHost({...input,SerialPort,SerialIdentity:found?.identity||same||''});
+  return store.saveHost({...input,SerialPort,SerialIdentity:found?.identity||same||''},expected);
 }
 module.exports={registerConnectionActions,saveHostWithPort};
