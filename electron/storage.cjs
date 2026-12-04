@@ -128,6 +128,9 @@ class Store {
       throw Error('Vault profile file has invalid structure');
     // Every vault has a separate local file. Existing personal profiles stay untouched.
     if(!fs.existsSync(destination))atomicWrite(destination,next);
+    const secretFile=id==='personal'?path.join(this.dir,'secrets-v2.json'):path.join(this.dir,'secrets-vault-'+id+'.json');
+    const secrets=safeRead(secretFile)||{};
+    this.secretFile=secretFile;this.secrets=secrets;
     this.configFile=destination;
     this.config=next;
     this.activeVaultId=id;
@@ -198,6 +201,7 @@ class Store {
   syncedPassword(kind,row){
     const secret=this.passwordRecord(kind,row.Id);
     if(!secret)return undefined;
+    if(!secret.Present)return '';
     if(secret.Binding!==this.passwordBinding(kind,row))throw Error('The synchronized password belongs to a different connection identity.');
     if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
     return this.safeStorage.decryptString(Buffer.from(secret.Sealed,'base64'));
@@ -310,9 +314,10 @@ class Store {
         for(const row of rows){
           if(row.PasswordAuth===undefined)continue;
           const auth=row.PasswordAuth,normalized=(kind==='host'?synced.Sessions:synced.Credentials).find(r=>r.Id===row.Id);
-          if(!normalized||kind==='host'&&!['SSH','SFTP'].includes(normalized.Protocol)||
+          if(!normalized||kind==='host'&&auth?.Password&&!['SSH','SFTP'].includes(normalized.Protocol)||
              !auth||!sshKeys.uuid.test(auth.Version||'')||typeof auth.Password!=='string'||auth.Password.length>4096||
-             auth.Binding!==this.passwordBinding(kind,normalized,synced))
+             typeof auth.Binding!=='string'||auth.Binding.length>2048||
+             (auth.Password!==''&&auth.Binding!==this.passwordBinding(kind,normalized,synced)))
             throw Error('Invalid synchronized password or changed connection identity.');
           if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
           incoming.push({Id:kind+':'+row.Id,Version:auth.Version,Binding:auth.Binding,Present:auth.Password!=='',
@@ -409,9 +414,9 @@ class Store {
        (this.passwordRecord('credential',item.Id)?.Present||
         this.config.Sessions.some(h=>h.CredentialId===item.Id&&(this.passwordRecord('host',h.Id)?.Present||this.winBoxSecret(h.Id)))))
       throw Error('Remove synchronized passwords before changing the credential identity.');
-    if(index>=0)this.config.Credentials[index]=item;
-    else this.config.Credentials.push(item);
-    atomicWrite(this.configFile,this.config);
+    const Credentials=[...this.config.Credentials];
+    if(index>=0)Credentials[index]=item;else Credentials.push(item);
+    this.commitConfig({...this.config,Credentials});
     return this.list().Credentials.find(c=>c.Id===item.Id);
   }
   removeCredential(id,expected) {
@@ -458,8 +463,6 @@ class Store {
     const saved=this.passwordRecord('host',item.Id);
     if(saved?.Present&&saved.Binding!==this.passwordBinding('host',item))
       throw Error('Forget the synchronized password before changing its connection identity.');
-    if(saved&&!saved.Present&&saved.Binding!==this.passwordBinding('host',item))
-      throw Error('Clear the synchronized password record before changing its connection identity.');
     if(this.winBoxSecret(item.Id)){
       const old=this.config.Sessions[i];
       if(!old||['Protocol','Host','Port','User','CredentialId'].some(key=>old[key]!==item[key]))
