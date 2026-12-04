@@ -212,7 +212,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
           </div>
         </Field>
         <Field label="Password"><input type="password" value={password} autoComplete="new-password"
-          onChange={e=>{setPassword(e.target.value);setRemember(!!e.target.value);}}
+          onChange={e=>setPassword(e.target.value)}
           placeholder={draft.HasStoredPassword?'Saved encrypted password':'Enter password to save'}/></Field>
         <label className="check-row"><input type="checkbox" checked={remember}
           onChange={e=>setRemember(e.target.checked)}/> Keep password on this computer (encrypted)</label>
@@ -224,7 +224,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
             }}><Copy size={14}/> Copy saved password</button>
             {draft.HasStoredPassword&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
               if(!await confirmAction('Remove the saved password for this host?','Forget password','Remove'))return;
-              try{await window.shiro.forgetWinBoxPassword(draft.Id);setDraft(old=>({...old,HasStoredPassword:false}));setSecretNotice('Host password removed.');}
+              try{await window.shiro.forgetWinBoxPassword(draft.Id);setDraft(old=>({...old,HasStoredPassword:false}));onSaved({...host,HasStoredPassword:false});setSecretNotice('Host password removed.');}
               catch(problem){setError(terminalInputError(problem));}
             }}>Forget password</button>}
           </div>}
