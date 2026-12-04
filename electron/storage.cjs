@@ -140,14 +140,41 @@ class Store {
     fork.activateVault(id);
     return fork;
   }
+  winBoxSecret(id){
+    return (this.config.WinBoxSecrets||[]).find(row=>row.Id===id);
+  }
+  saveWinBoxPassword(id,password,expectedVersion){
+    const host=this.config.Sessions.find(row=>row.Id===id&&row.Protocol==='WINBOX');
+    if(!host)throw Error('WinBox host was not found.');
+    if(typeof password!=='string'||password.length>4096)throw Error('Invalid WinBox password.');
+    const previous=this.winBoxSecret(id);
+    if(expectedVersion!==(previous?.Version||''))throw Error('The saved password changed on another device. Reopen this host.');
+    if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
+    const rows=(this.config.WinBoxSecrets||[]).filter(row=>row.Id!==id);
+    const Version=password?crypto.randomUUID():'';
+    if(password)rows.push({Id:id,Version,Sealed:this.safeStorage.encryptString(password).toString('base64')});
+    // Commit local sealed secrets and host data together, isolated per vault.
+    this.commitConfig({...this.config,WinBoxSecrets:rows});
+    return Version;
+  }
+  snapshotWinBoxSecrets(){
+    if(this.config.WinBoxSecrets===undefined)return null;
+    if(!this.config.WinBoxSecrets.length)return new Map();
+    if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
+    return new Map(this.config.WinBoxSecrets.map(row=>[row.Id,{
+      Version:row.Version,Password:this.safeStorage.decryptString(Buffer.from(row.Sealed,'base64'))
+    }]));
+  }
   list() {
     const result=JSON.parse(JSON.stringify(this.config));
     result.SshKeys=(result.SshKeys||[]).map(sshKeys.metadata);
     delete result.KeySyncScope;
+    delete result.WinBoxSecrets;
     result.Credentials=result.Credentials.map(c=>({...c,
       HasStoredPassword:!!this.secrets['credential:'+c.Id]}));
     result.Sessions=result.Sessions.map(h=>({...h,
-      HasStoredPassword:!!this.secrets[h.Id]}));
+      HasStoredPassword:!!this.secrets[h.Id]||!!this.winBoxSecret(h.Id),
+      ...(h.Protocol==='WINBOX'?{WinBoxPasswordVersion:this.winBoxSecret(h.Id)?.Version||''}:{})}));
     return result;
   }
   commitConfig(next) {
@@ -216,6 +243,24 @@ class Store {
       }
     }
     synced.SshKeys=[...localKeys.values(),...remoteKeys.values()];
+    if(data.WinBoxPasswordSync===true){
+      const incoming=[];
+      for(const row of data.Sessions){
+        if(row.WinBoxAuth===undefined)continue;
+        const auth=row.WinBoxAuth;
+        if(row.Protocol!=='WINBOX'||!synced.Sessions.some(h=>h.Id===row.Id&&h.Protocol==='WINBOX')||
+           !auth||!sshKeys.uuid.test(auth.Version||'')||typeof auth.Password!=='string'||
+           !auth.Password||auth.Password.length>4096)
+          throw Error('Invalid synchronized WinBox credential.');
+        if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
+        incoming.push({Id:row.Id,Version:auth.Version,Sealed:this.safeStorage.encryptString(auth.Password).toString('base64')});
+      }
+      synced.WinBoxSecrets=incoming;
+    }else if(this.config.WinBoxSecrets!==undefined){
+      // A pre-password snapshot cannot clear or reassign a newer local secret.
+      if(this.config.WinBoxSecrets.length)throw Error('Use a password-compatible snapshot to restore this vault.');
+      synced.WinBoxSecrets=[];
+    }
     if(scope||this.config.KeySyncScope)synced.KeySyncScope=scope||this.config.KeySyncScope;
     return synced;
   }
@@ -318,6 +363,11 @@ class Store {
   }
   passwordForHost(host,provided='') {
     if(provided)return provided;
+    const winBox=host.Protocol==='WINBOX'&&this.winBoxSecret(host.Id);
+    if(winBox){
+      if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
+      return this.safeStorage.decryptString(Buffer.from(winBox.Sealed,'base64'));
+    }
     const hostPass=this.readPassword(host.Id);
     if(hostPass)return hostPass;
     if(host.CredentialId && this.config.Credentials.some(c=>c.Id===host.CredentialId))
@@ -328,6 +378,11 @@ class Store {
     const item=normalizeHost(raw);
     const i=this.config.Sessions.findIndex(x=>x.Id===item.Id);
     assertUnchanged(this.config.Sessions[i],expected,normalizeHost);
+    if(this.winBoxSecret(item.Id)){
+      const old=this.config.Sessions[i];
+      if(!old||['Protocol','Host','Port','User','CredentialId'].some(key=>old[key]!==item[key]))
+        throw Error('Forget the synchronized WinBox password before changing its connection identity.');
+    }
     if(item.KeyId&&!['SSH','SFTP'].includes(item.Protocol))delete item.KeyId;
     if(item.KeyId&&this.config.Sessions[i]?.KeyId!==item.KeyId)this.sshKey(item.KeyId);
     const Sessions=[...this.config.Sessions];
@@ -348,8 +403,11 @@ class Store {
   }
   removeHost(id,expected) {
     assertUnchanged(this.config.Sessions.find(h=>h.Id===id),expected,normalizeHost);
-    this.config.Sessions=this.config.Sessions.filter(h=>h.Id!==id);
-    atomicWrite(this.configFile,this.config);
+    if(expected!==undefined&&expected?.WinBoxPasswordVersion!==undefined&&expected.WinBoxPasswordVersion!==(this.winBoxSecret(id)?.Version||''))
+      throw Error('The saved password changed on another device. Reopen this host.');
+    const next={...this.config,Sessions:this.config.Sessions.filter(h=>h.Id!==id)};
+    if(next.WinBoxSecrets!==undefined)next.WinBoxSecrets=next.WinBoxSecrets.filter(row=>row.Id!==id);
+    this.commitConfig(next);
     delete this.secrets[id]; atomicWrite(this.secretFile,this.secrets);
   }
   saveSnippet(raw,expected) {
