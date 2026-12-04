@@ -10,6 +10,12 @@ ipcRenderer.on('ssh:event',(_event,payload)=>{
   }
 });
 contextBridge.exposeInMainWorld('shiro',{
+  onAppDialog:listener=>{
+    const fn=(_event,request)=>listener(request);
+    ipcRenderer.on('app-dialog:request',fn);
+    return ()=>ipcRenderer.removeListener('app-dialog:request',fn);
+  },
+  answerAppDialog:(id,response)=>invoke('app-dialog:answer',id,response),
   profiles:()=>invoke('profiles:list'),
   connectionSettings:()=>invoke('connections:settings'),
   saveConnectionSettings:value=>invoke('connections:save-settings',value),
