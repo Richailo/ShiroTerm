@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useEffect,useState} from 'react';
 import {CloudDownload,CloudUpload,FolderLock,Plus,LockKeyhole,ShieldCheck,RefreshCw} from 'lucide-react';
 import type {SyncStatus,SyncVersion,ProfileVault} from '../types';
@@ -68,22 +69,22 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
     await window.shiro.syncUnlockProfiles(phrase,rememberUnlock);
     setPhrase('');
   },'Sejf odblokowany. Synchronizacja rozpocznie się automatycznie.');
-  const upload=()=>{
-    if(status?.remoteExists&&!confirm('Zastąpić zaszyfrowaną kopię na serwerze danymi z tego komputera?'))return;
+  const upload=async()=>{
+    if(status?.remoteExists&&!await confirmAction('Zastąpić zaszyfrowaną kopię na serwerze danymi z tego komputera?'))return;
     void perform(()=>window.shiro.syncUpload(!!status?.remoteExists,readThemePreferences()),
       'Zaszyfrowana kopia zapisana na serwerze.');
   };
-  const download=()=>{
-    if(!confirm('Pobrać profile z serwera? Lokalna kopia bezpieczeństwa zostanie utworzona.'))return;
+  const download=async()=>{
+    if(!await confirmAction('Pobrać profile z serwera? Lokalna kopia bezpieczeństwa zostanie utworzona.'))return;
     void perform(async()=>{
       const response=await window.shiro.syncDownload();
       await onDownload(response.themePreferences||undefined);
     },'Profile pobrano z serwera.');
   };
-  const restore=()=>{
+  const restore=async()=>{
     const n=Number(revision);
     if(!Number.isSafeInteger(n)||n<1)return;
-    if(!confirm('Przywrócić wersję '+n+' do sejfu i zastąpić lokalne profile?'))return;
+    if(!await confirmAction('Przywrócić wersję '+n+' do sejfu i zastąpić lokalne profile?'))return;
     void perform(async()=>{
       const response=await window.shiro.syncRestoreVersion(n);
       await onDownload(response.themePreferences||undefined);
@@ -184,10 +185,10 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
               {!!conflicts.length&&<div className="vaults-setting-row">
                 <p>Zmiany na serwerze i komputerze są sprzeczne.</p>
                 <button className="secondary-button" disabled={busy}
-                  onClick={()=>{if(confirm('Zachować zmiany serwera tylko w sprzecznych rekordach?'))void perform(async()=>{const result=await window.shiro.syncResolveRemote(readThemePreferences());await onDownload(result.themePreferences||undefined);},'Konflikty rozwiązano, zachowując pozostałe zmiany.');}}>Zachowaj wersję z serwera</button>
+                  onClick={async()=>{if(await confirmAction('Zachować zmiany serwera tylko w sprzecznych rekordach?'))void perform(async()=>{const result=await window.shiro.syncResolveRemote(readThemePreferences());await onDownload(result.themePreferences||undefined);},'Konflikty rozwiązano, zachowując pozostałe zmiany.');}}>Zachowaj wersję z serwera</button>
                 <button className="secondary-button" disabled={busy}
-                  onClick={()=>{
-                    if(!confirm('Nadpisać nowsze zmiany na serwerze danymi z tego komputera?'))return;
+                  onClick={async()=>{
+                    if(!await confirmAction('Nadpisać nowsze zmiany na serwerze danymi z tego komputera?'))return;
                     void perform(async()=>{const result=await window.shiro.syncResolveLocal(readThemePreferences());await onDownload(result.themePreferences||undefined);},
                       'Zachowano lokalną wersję.');
                   }}>Zachowaj lokalną</button>
