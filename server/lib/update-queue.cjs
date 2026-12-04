@@ -6,7 +6,7 @@ const {fail}=require('./errors.cjs');
 const {parseVersion}=require('./releases.cjs');
 
 async function updateStatus(config,version){
-  const base={configured:!!config.updateInbox&&!!config.updateStatus,current:version,syncProtocol:4,
+  const base={configured:!!config.updateInbox&&!!config.updateStatus,current:version,syncProtocol:5,
     phase:'idle',latest:'',notes:'',history:[]};
   if(!base.configured)return base;
   try{
