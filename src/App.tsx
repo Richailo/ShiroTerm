@@ -117,7 +117,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
       const updated=await window.shiro.saveHost({...draft,Name:draft.Name.trim()||draft.Host.trim()},baseRecord.current);
       let passwordVersion=draft.WinBoxPasswordVersion||'';
       if(draft.Protocol==='WINBOX'&&remember&&password)
-        passwordVersion=await window.shiro.saveWinBoxPassword(updated.Id,password,passwordVersion);
+        passwordVersion=await window.shiro.saveWinBoxPassword(updated.Id,password,passwordVersion,updated);
       else if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password)
         await window.shiro.savePassword(updated.Id,password);
       const withSecret={...updated,...(draft.Protocol==='WINBOX'?{WinBoxPasswordVersion:passwordVersion}:{}),
