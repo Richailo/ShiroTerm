@@ -113,7 +113,7 @@ class Database {
     if(current.revision!==input.expected_revision)fail(409,'Vault changed. Refresh its history before restoring.');
     const historical=this.history(username,id,input.revision);
     if(snapshotSchema(historical.blob)<snapshotSchema(current.blob))
-      fail(409,'This older encryption format must be restored in the unlocked desktop app');
+      fail(409,snapshotSchema(current.blob)>=4?'This older encryption format predates password synchronization. Choose a compatible historical revision.':'This older encryption format must be restored in the unlocked desktop app');
     return this.saveSnapshot(username,id,{expected_revision:input.expected_revision,blob:historical.blob},
       {kind:'restore',actor,sourceRevision:historical.revision});
   }
