@@ -165,13 +165,13 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
                   disabled={!vaultStatus?.connected}
                   onChange={e=>{
                     const item=vaultItems.find(v=>v.id===e.target.value);
-                    if(item?.reprompt)return;
-                    update({VaultItemId:e.target.value,...(item?{User:item.username}:{})});
+                    if(item&&(item.reprompt||item.username!==selected.User))return;
+                    update({VaultItemId:e.target.value});
                   }}>
                   <option value="">Brak powiązania</option>
                   {selected.VaultItemId&&!vaultItems.some(v=>v.id===selected.VaultItemId)&&
                     <option value={selected.VaultItemId}>Wcześniej powiązany wpis</option>}
-                  {vaultItems.filter(item=>!item.reprompt&&item.username).map(item=><option key={item.id} value={item.id}>
+                  {vaultItems.filter(item=>!item.reprompt&&item.username&&item.username===selected.User).map(item=><option key={item.id} value={item.id}>
                     {item.name} · {item.username}</option>)}
                 </select>
               </label>}
