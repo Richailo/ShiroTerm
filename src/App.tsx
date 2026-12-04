@@ -115,9 +115,12 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
     setSaving(true);setError('');
     try{
       const updated=await window.shiro.saveHost({...draft,Name:draft.Name.trim()||draft.Host.trim()},baseRecord.current);
-      if(['SSH','SFTP','WINBOX'].includes(draft.Protocol)&&remember&&password)
+      let passwordVersion=draft.WinBoxPasswordVersion||'';
+      if(draft.Protocol==='WINBOX'&&remember&&password)
+        passwordVersion=await window.shiro.saveWinBoxPassword(updated.Id,password,passwordVersion);
+      else if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password)
         await window.shiro.savePassword(updated.Id,password);
-      const withSecret={...updated,
+      const withSecret={...updated,...(draft.Protocol==='WINBOX'?{WinBoxPasswordVersion:passwordVersion}:{}),
         HasStoredPassword:!!(draft.HasStoredPassword||
           (['SSH','SFTP','WINBOX'].includes(draft.Protocol)&&remember&&password))};
       const connectValues=[password,keyPassphrase,jumpPassphrase] as const;
@@ -215,7 +218,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
           onChange={e=>setPassword(e.target.value)}
           placeholder={draft.HasStoredPassword?'Saved encrypted password':'Enter password to save'}/></Field>
         <label className="check-row"><input type="checkbox" checked={remember}
-          onChange={e=>setRemember(e.target.checked)}/> Keep password on this computer (encrypted)</label>
+          onChange={e=>setRemember(e.target.checked)}/> Save encrypted password and sync with my other devices</label>
         {!newRecord&&(draft.HasStoredPassword||credentials.find(c=>c.Id===draft.CredentialId)?.HasStoredPassword)&&
           <div className="ssh-key-buttons">
             <button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
@@ -224,12 +227,12 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
             }}><Copy size={14}/> Copy saved password</button>
             {draft.HasStoredPassword&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
               if(!await confirmAction('Remove the saved password for this host?','Forget password','Remove'))return;
-              try{await window.shiro.forgetWinBoxPassword(draft.Id);setDraft(old=>({...old,HasStoredPassword:false}));onSaved({...host,HasStoredPassword:false});setSecretNotice('Host password removed.');}
+              try{await window.shiro.forgetWinBoxPassword(draft.Id,draft.WinBoxPasswordVersion||'');setDraft(old=>({...old,HasStoredPassword:false,WinBoxPasswordVersion:''}));onSaved({...host,HasStoredPassword:false,WinBoxPasswordVersion:''});setSecretNotice('Host password removed from the synchronized vault.');}
               catch(problem){setError(terminalInputError(problem));}
             }}>Forget password</button>}
           </div>}
         {secretNotice&&<p className="info-note" role="status">{secretNotice}</p>}
-        <p className="info-note">Passwords stay in encrypted local storage. Use Copy saved password and paste in WinBox, or use WinBox's own Keep Password option for automatic sign-in. Clipboard history may retain copied values.</p>
+        <p className="info-note">Saved passwords are encrypted locally and synchronized end-to-end through your unlocked vault. Use Copy saved password and paste in WinBox, or use WinBox's own Keep Password option for automatic sign-in. Clipboard history may retain copied values.</p>
       </Section>:draft.Protocol==='RDP'?<Section title="Remote Desktop">
         <p className="info-note">Windows Remote Desktop / Remmina</p>
       </Section>:draft.Protocol==='TELNET'?<Section title="Telnet · unencrypted">
