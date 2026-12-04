@@ -15,7 +15,7 @@ const {X509Certificate}=require('node:crypto');
   execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=ShiroTerm Demo CA',
     '-addext','basicConstraints=critical,CA:TRUE','-addext','subjectAltName=IP:127.0.0.1',
     '-keyout',key,'-out',cert],{stdio:'pipe',env:{...process.env,MSYS_NO_PATHCONV:'1'}});
-  let url,app;const confirmations=[];
+  let url,app;
   const server=https.createServer({key:fs.readFileSync(key),cert:fs.readFileSync(cert)},(req,res)=>{
     res.writeHead(200,{'Content-Type':'application/json'});
     res.end(JSON.stringify(req.url==='/v1/device/start'?
@@ -44,16 +44,16 @@ const {X509Certificate}=require('node:crypto');
     await page.getByRole('alert').getByText('Nieufny certyfikat HTTPS. Wybierz certyfikat serwera.',{exact:true}).waitFor();
     await app.evaluate(({dialog,shell},file)=>{
       dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});
-      globalThis.certificateConfirmation=null;
-      dialog.showMessageBox=async(_win,options)=>{globalThis.certificateConfirmation=options;return {response:0};};
       shell.openExternal=async()=>{};
     },cert);
     await page.getByRole('button',{name:'Certyfikat HTTPS',exact:true}).click();
+    const confirmation=page.locator('dialog.shiro-dialog');
+    await confirmation.waitFor();
+    assert.equal(await confirmation.locator('button:focus').textContent(),'Anuluj');
+    assert.match(await confirmation.textContent(),new RegExp(new X509Certificate(fs.readFileSync(cert)).fingerprint256));
+    await confirmation.getByRole('button',{name:'Zaufaj',exact:true}).click();
     await page.getByText('Certyfikat zapisany.',{exact:true}).waitFor();
     if(process.env.SHIROTERM_SCREENSHOT)await page.screenshot({path:process.env.SHIROTERM_SCREENSHOT});
-    confirmations.push(await app.evaluate(()=>globalThis.certificateConfirmation));
-    assert.equal(confirmations[0].defaultId,1,'Certificate approval must default to cancellation');
-    assert.match(confirmations[0].detail,new RegExp(new X509Certificate(fs.readFileSync(cert)).fingerprint256));
     await page.getByRole('button',{name:'Zaloguj przez przeglądarkę'}).click();
     await page.getByText('DEMO-TLS2',{exact:true}).waitFor();
     assert.equal(await page.getByRole('alert').count(),0);
@@ -61,8 +61,8 @@ const {X509Certificate}=require('node:crypto');
     page=await launch();
     await page.getByText('ShiroTerm Demo CA',{exact:true}).waitFor();
     assert.equal(await page.getByLabel('Server address').inputValue(),url);
-    page.once('dialog',dialog=>dialog.accept());
     await page.getByRole('button',{name:'Usuń certyfikat HTTPS',exact:true}).click();
+    await page.locator('dialog.shiro-dialog').getByRole('button',{name:'Continue',exact:true}).click();
     await page.getByText('ShiroTerm Demo CA',{exact:true}).waitFor({state:'hidden'});
     await page.getByRole('button',{name:'Zaloguj przez przeglądarkę'}).click();
     await page.getByRole('alert').getByText('Nieufny certyfikat HTTPS. Wybierz certyfikat serwera.',{exact:true}).waitFor();
