@@ -219,7 +219,7 @@ async function main(filename){
         return;
       }
       const nextProtocol=release.manifest.syncProtocol;
-      if(nextProtocol<(current.syncProtocol||1)||nextProtocol>4)
+      if(nextProtocol<(current.syncProtocol||1)||nextProtocol>5)
         throw Error('Update protocol is incompatible with the installed updater.');
       if(request.command==='check'){
         await publish({phase:'available',latest,notes,nextProtocol});

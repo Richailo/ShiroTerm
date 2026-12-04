@@ -65,6 +65,7 @@ function workspace(value){
 }
 function normalizeConnectionSettings(value={}){
   return {Serial:serialOptions(value.Serial),WinBoxAuto:value.WinBoxAuto!==false,
+    WinBoxSecureAutoFill:value.WinBoxSecureAutoFill===true,
     WinBoxPath:winBoxPath(value.WinBoxPath),
     WinBoxPort:integer(value.WinBoxPort,8291,1,65535,'WinBox port'),
     WinBoxWorkspace:workspace(value.WinBoxWorkspace)};

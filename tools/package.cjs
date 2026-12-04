@@ -2,7 +2,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const packager=require('@electron/packager');
-const {buildSerial}=require('./build-native.cjs');
+const {buildSerial,buildWinBoxAutoFill}=require('./build-native.cjs');
 const root=path.resolve(__dirname,'..');
 const platform=process.argv[2]||process.platform;
 const arch=process.argv[3]||process.arch;
@@ -12,7 +12,7 @@ const allowed=new Set(['dist','electron','assets','node_modules','package.json',
 const support=new Set(['electron/update-public.pem','electron/update-install.sh',
   'electron/update-install.ps1','server','server/lib','server/lib/releases.cjs','server/lib/update-archive.cjs']);
 packager({dir:root,name:'ShiroTerm',executableName:'ShiroTerm',platform,arch,
-  extraResource:[buildSerial(platform,arch)],
+  extraResource:[buildSerial(platform,arch),buildWinBoxAutoFill(platform,arch)].filter(Boolean),
   out:process.env.SHIROTERM_PACKAGE_OUT||path.join(root,'release'),overwrite:true,asar:true,prune:true,
   ...(process.env.SHIROTERM_ELECTRON_ZIP_DIR?{electronZipDir:process.env.SHIROTERM_ELECTRON_ZIP_DIR}:{}),
   ...(process.env.SHIROTERM_PACKAGE_TMP?{tmpdir:process.env.SHIROTERM_PACKAGE_TMP}:{}),

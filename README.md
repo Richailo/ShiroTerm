@@ -309,3 +309,24 @@ Older clients cannot replace password-compatible snapshots. The external WinBox
 launcher does not put passwords in process arguments. Use the explicit Copy
 saved password action or WinBox's own Keep Password option for automatic sign-in.
 Copied passwords may remain in clipboard history.
+
+### Encrypted SSH credentials (protocol 5)
+
+Upgrade Sync Server to 0.3.3, then desktop clients to 0.4.4. Saving an SSH or
+SFTP password or Keychain password offers explicit vault synchronization. Use
+Sync existing saved password to promote a local password without retyping it.
+Existing local-only passwords are not silently transferred. Local passwords in
+named vaults are isolated; older shared-file passwords may need to be re-entered.
+SSH keys imported or generated in the Keychain can be synchronized, including
+an explicitly opted-in key passphrase; choosing a local key file does not upload
+that file. All connected devices must unlock the same vault with its recovery
+passphrase. Historical password-compatible snapshots retain encrypted secrets
+until the configured retention limit; deleting a password is not secure erasure
+of historical revisions.
+
+Windows Secure AutoFill is experimental and off by default. Enable it under
+Connections > WinBox. It requires a verified MikroTik executable and an accessible,
+masked login form with the exact address and username, Connect and Keep Password
+unchecked. It never simulates global typing or uses the clipboard or password
+arguments. If the form cannot be verified it refuses to submit. This does not
+protect against malware already running as the same user or a compromised WinBox.

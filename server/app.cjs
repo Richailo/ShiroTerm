@@ -62,7 +62,7 @@ async function createService({config,tls,now=()=>Math.floor(Date.now()/1000),vau
     try{
       if(!req.url||req.url.length>2048)fail(414,'Request URL is too long');
       const url=new URL(req.url,config.publicUrl),route=url.pathname,method=req.method;
-      if(route==='/healthz'&&method==='GET')return json(res,200,{status:'ok',version,syncProtocol:4});
+      if(route==='/healthz'&&method==='GET')return json(res,200,{status:'ok',version,syncProtocol:5});
       limits.take('global:'+req.socket.remoteAddress,2400,60000);
       if(route==='/'&&method==='GET'){res.writeHead(302,{Location:'/console'});res.end();return;}
       const asset=staticFiles.get(route);
@@ -182,7 +182,7 @@ async function createService({config,tls,now=()=>Math.floor(Date.now()/1000),vau
       const session=auth.authenticate(req),user=session.username;
       if(session.kind==='browser'&&method!=='GET')auth.csrf(req,session);
       limits.take('device:'+session.hash,300,60000);
-      if(route==='/v1/capabilities'&&method==='GET')return json(res,200,{syncProtocol:4});
+      if(route==='/v1/capabilities'&&method==='GET')return json(res,200,{syncProtocol:5});
       if(route==='/v1/auth/logout'&&method==='POST'){
         await body();db.run('DELETE FROM sessions WHERE hash=?',session.hash);return json(res,200,{signedOut:true});
       }

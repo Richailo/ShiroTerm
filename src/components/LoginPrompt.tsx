@@ -3,7 +3,7 @@ import {FolderOpen,KeyRound,LockKeyhole,Server,X} from 'lucide-react';
 import type {Host,SshKey} from '../types';
 
 export interface LoginValues {
-  username:string;password:string;remember:boolean;
+  username:string;password:string;remember:boolean;syncPassword:boolean;
   keyFile:string;keyId:string;keyPassphrase:string;jumpPassphrase:string;
 }
 export default function LoginPrompt({host,username,reason,keys,gateway,hasSavedPassword,onSubmit,onCancel}:{
@@ -15,6 +15,7 @@ export default function LoginPrompt({host,username,reason,keys,gateway,hasSavedP
   const [keyFile,setKeyFile]=useState(host.KeyFile||'');
   const [keyId,setKeyId]=useState(host.KeyId||'');
   const [remember,setRemember]=useState(false);
+  const [syncPassword,setSyncPassword]=useState(true);
   const [keyPassphrase,setKeyPassphrase]=useState('');
   const [jumpPassphrase,setJumpPassphrase]=useState('');
   const [working,setWorking]=useState(false);
@@ -27,7 +28,7 @@ export default function LoginPrompt({host,username,reason,keys,gateway,hasSavedP
     }
     setWorking(true);setError('');
     try{
-      await onSubmit({username:user.trim(),password,remember,keyFile,keyId,
+      await onSubmit({username:user.trim(),password,remember,syncPassword,keyFile,keyId,
         keyPassphrase,jumpPassphrase});
       setPassword('');setKeyPassphrase('');setJumpPassphrase('');
     }catch(e){setError(e instanceof Error?e.message:String(e));}
@@ -57,6 +58,8 @@ export default function LoginPrompt({host,username,reason,keys,gateway,hasSavedP
       <label className="check-row"><input type="checkbox" checked={remember}
         disabled={!password} onChange={e=>setRemember(e.target.checked)}/>
         Save password securely for this host</label>
+      {remember&&<label className="check-row"><input type="checkbox" checked={syncPassword||!!host.PasswordVersion}
+        disabled={!!host.PasswordVersion} onChange={e=>setSyncPassword(e.target.checked)}/> Sync password in this vault (end-to-end encrypted)</label>}
       {(keys.length>0||keyId)&&<label className="field">SSH key from Keychain
         <select value={keyId} onChange={e=>setKeyId(e.target.value)}>
           <option value="">Use local file or password</option>

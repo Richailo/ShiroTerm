@@ -1,6 +1,7 @@
 'use strict';
 const {serialPath,winBoxPath}=require('./connection-profiles.cjs');
 const winbox=require('./winbox.cjs');
+const {secureAutoFill}=require('./winbox-autofill.cjs');
 
 function registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWindow,getSerial,externalStarted}){
   ipcMain.handle('connections:settings',()=>store.connectionSettings());
@@ -54,13 +55,31 @@ function registerConnectionActions({ipcMain,dialog,shell,clipboard,store,getWind
   ipcMain.handle('winbox:launch',async(_event,id)=>{
     const host=store.config.Sessions.find(row=>row.Id===id&&row.Protocol==='WINBOX');
     if(!host)throw Error('WinBox host was not found.');
+    const vault=store.activeVaultId;
     const settings=store.connectionSettings();
     const candidate=await winbox.detect(settings,{override:host.WinBoxPath});
     if(!candidate.executable)return {launched:false,download:winbox.DOWNLOAD};
-    if(store.config.Sessions.find(row=>row.Id===id)!==host)throw Error('The WinBox profile changed. Retry from the current host.');
+    if(store.activeVaultId!==vault||store.config.Sessions.find(row=>row.Id===id)!==host)throw Error('The WinBox profile changed. Retry from the current host.');
     const credential=store.config.Credentials.find(row=>row.Id===host.CredentialId);
-    const result=await winbox.launch(candidate,winbox.launchArguments(host,credential,settings,candidate));
+    const auto=process.platform==='win32'&&settings.WinBoxSecureAutoFill===true;
+    if(auto&&!await winbox.verifyWindowsPublisher(candidate.executable))
+      throw Error('Secure AutoFill requires a verified MikroTik signature.');
+    if(store.activeVaultId!==vault||store.config.Sessions.find(row=>row.Id===id)!==host||
+       store.config.Credentials.find(row=>row.Id===host.CredentialId)!==credential)
+      throw Error('The WinBox profile changed. Retry from the current host.');
+    const description=winbox.launchArguments(host,credential,settings,candidate);
+    const startedAt=Date.now();
+    const result=await winbox.launch(candidate,description);
     externalStarted();
+    if(auto){
+      result.autoFill=await secureAutoFill(candidate,result,{startedAt,verifyPublisher:winbox.verifyWindowsPublisher,
+        passwordForHost:()=>{
+          if(store.activeVaultId!==vault||store.config.Sessions.find(row=>row.Id===id)!==host||
+             store.config.Credentials.find(row=>row.Id===host.CredentialId)!==credential)
+            throw Error('The vault or connection identity changed.');
+          return store.passwordForHost(host);
+        }});
+    }
     return result;
   });
   ipcMain.handle('winbox:copy-password',(_event,id)=>{

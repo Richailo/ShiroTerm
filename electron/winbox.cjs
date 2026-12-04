@@ -196,4 +196,4 @@ async function launch(candidate,description={args:[],target:'',username:''},{run
     });
   });
 }
-module.exports={DOWNLOAD,address,webFigUrl,candidatePaths,windowsDiscovery,verifyWindowsPublisher,validateExecutable,capabilities,detect,launchArguments,launch};
+module.exports={DOWNLOAD,applicationEnvironment,address,webFigUrl,candidatePaths,windowsDiscovery,verifyWindowsPublisher,validateExecutable,capabilities,detect,launchArguments,launch};

@@ -6,10 +6,11 @@ const crypto=require('node:crypto');
 const {URL}=require('node:url');
 const {secureStorageAvailable}=require('./secure-storage.cjs');
 const {ServerCertificates,tlsMessage}=require('./sync-tls.cjs');
-const envelopeMarkers=['','', '53544b32','53544333','53545034']; // STK2, STC3, STP4.
-const profileSchema=data=>data.WinBoxPasswordSync===true?4:data.ConnectionPresets!==undefined?3:data.SshKeys!==undefined?2:1;
+const envelopeMarkers=['','', '53544b32','53544333','53545034','53545035']; // STK2, STC3, STP4, STP5.
+const profileSchema=data=>data.PasswordSync===true?5:data.WinBoxPasswordSync===true?4:data.ConnectionPresets!==undefined?3:data.SshKeys!==undefined?2:1;
 const envelopeSchema=salt=>Math.max(1,envelopeMarkers.indexOf(salt.subarray(0,4).toString('hex')));
 function preserveSchema(data,existing){
+  if(existing.PasswordSync===true)data.PasswordSync=true;
   if(existing.WinBoxPasswordSync===true)data.WinBoxPasswordSync=true;
   for(const key of ['SshKeys','ConnectionPresets'])
     if(existing[key]!==undefined&&data[key]===undefined)data[key]=[];
@@ -538,7 +539,7 @@ class SyncClient {
       .every(key=>Array.isArray(data[key])))
       throw Error('Historical snapshot has an invalid structure');
     const current=this.decrypt(remote.blob);
-    if(current.WinBoxPasswordSync===true&&data.WinBoxPasswordSync!==true)
+    if((current.PasswordSync===true&&data.PasswordSync!==true)||(current.WinBoxPasswordSync===true&&data.WinBoxPasswordSync!==true))
       throw Error('This historical version predates password synchronization. Choose a password-compatible revision to avoid removing saved credentials.');
     preserveSchema(data,current);
     const prepared=this.prepareLocal(data);
@@ -574,7 +575,7 @@ class SyncClient {
       throw Error('Upgrade ShiroTerm Sync Server to synchronize this vault format (including WinBox passwords).');
   }
   envelopeContext(version){
-    const prefix=version===4?'shiroterm-password-profile-v4:':version===2?'shiroterm-key-profile-v2:':'shiroterm-connection-profile-v3:';
+    const prefix=version===5?'shiroterm-credential-profile-v5:':version===4?'shiroterm-password-profile-v4:':version===2?'shiroterm-key-profile-v2:':'shiroterm-connection-profile-v3:';
     return Buffer.from(prefix+JSON.stringify([this.user,this.vaultId]));
   }
   encrypt(data) {
@@ -606,7 +607,8 @@ class SyncClient {
       const plaintext=Buffer.concat([decipher.update(Buffer.from(blob.data,'base64')),decipher.final()]);
       try{
         const data=JSON.parse(plaintext.toString('utf8'));
-        if(profileSchema(data)!==version||data.Sessions?.some(h=>h.WinBoxAuth!==undefined)&&version!==4)throw Error('Vault schema mismatch');
+        if(profileSchema(data)!==version||data.Sessions?.some(h=>h.WinBoxAuth!==undefined)&&version<4||
+           [...(data.Sessions||[]),...(data.Credentials||[])].some(h=>h.PasswordAuth!==undefined)&&version!==5)throw Error('Vault schema mismatch');
         return data;
       }
       catch{throw Error('The decrypted profile snapshot is not valid JSON.');}
@@ -617,13 +619,15 @@ class SyncClient {
     const local=this.store.list();
     const keys=this.store.snapshotSshKeys?.()??[];
     const passwords=this.store.snapshotWinBoxSecrets?.()??null;
+    const syncedPasswords=this.store.snapshotPasswords?.()??null;
     const ids=new Set(keys.map(key=>key.Id));
     const includesConnections=this.baseline?.ConnectionPresets!==undefined||local.ConnectionPresets!==undefined||
       local.Sessions.some(host=>['SERIAL','WINBOX'].includes(host.Protocol)||host.DeviceId||host.WebFig);
-    return {Sessions:local.Sessions.map(({KeyFile,KeyId,HasStoredPassword,WinBoxPasswordVersion,SerialPort,SerialIdentity,WinBoxPath,...h})=>
-      ({...h,...(ids.has(KeyId)?{KeyId}:{}),...(h.Protocol==='WINBOX'&&passwords?.has(h.Id)?{WinBoxAuth:passwords.get(h.Id)}:{})})),
+    return {Sessions:local.Sessions.map(({KeyFile,KeyId,HasStoredPassword,WinBoxPasswordVersion,PasswordVersion,LocalVaultId,SerialPort,SerialIdentity,WinBoxPath,...h})=>
+      ({...h,...(ids.has(KeyId)?{KeyId}:{}),...(syncedPasswords?.has('host:'+h.Id)?{PasswordAuth:syncedPasswords.get('host:'+h.Id)}:{}),...(h.Protocol==='WINBOX'&&passwords?.has(h.Id)?{WinBoxAuth:passwords.get(h.Id)}:{})})),
       ...(passwords!==null||this.baseline?.WinBoxPasswordSync===true?{WinBoxPasswordSync:true}:{}),
-      Folders:local.Folders,Credentials:local.Credentials.map(({HasStoredPassword,...c})=>c),
+      ...(syncedPasswords!==null||this.baseline?.PasswordSync===true?{PasswordSync:true}:{}),
+      Folders:local.Folders,Credentials:local.Credentials.map(({HasStoredPassword,PasswordVersion,LocalVaultId,...c})=>({...c,...(syncedPasswords?.has('credential:'+c.Id)?{PasswordAuth:syncedPasswords.get('credential:'+c.Id)}:{})})),
       Macros:local.Macros,ThemePreferences:themePreferences,imported:true,
       ...(includesConnections?{ConnectionPresets:local.ConnectionPresets??[]}:{}),
       ...(keys.length||this.baseline?.SshKeys!==undefined?{SshKeys:keys}:{})};
@@ -647,7 +651,7 @@ class SyncClient {
     const payload=this.snapshot(themePreferences);
     if(remote.blob){
       const existing=this.decrypt(remote.blob);
-      if(existing.WinBoxPasswordSync===true&&payload.WinBoxPasswordSync!==true)throw Error('Synchronize the password-compatible vault before replacing it.');
+      if((existing.PasswordSync===true&&payload.PasswordSync!==true)||(existing.WinBoxPasswordSync===true&&payload.WinBoxPasswordSync!==true))throw Error('Synchronize the password-compatible vault before replacing it.');
       preserveSchema(payload,existing);
     }
     await this.requireConnectionProtocol(payload);
