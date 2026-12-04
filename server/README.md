@@ -323,3 +323,30 @@ ShiroTerm Server is MIT licensed. The container also redistributes the unmodifie
 Bitwarden CLI, which retains its own notices and license files. Upstream CLI
 source for the pinned release is available at
 [Bitwarden clients, cli-v2026.10.1](https://github.com/bitwarden/clients/tree/cli-v2026.10.1).
+
+### Native Linux/systemd updates
+
+Native Node.js installations can use the separate root-owned update worker with
+`mode: "native-systemd"`. See `deploy/updater.native.example.json` and
+`deploy/shiroterm-native-updater.service`. Set `installDir` to the dedicated
+application directory used by the unprivileged service, not to the runtime or
+shared data directory. The runtime (Node.js 24 and Bitwarden CLI) stays under
+administrator control. Start the server with `native-main.cjs`, setting
+`TLS_CERT_FILE`, `TLS_KEY_FILE`, and the usual service environment.
+
+Install the updater code and pinned Ed25519 public key from a trusted checkout,
+with root ownership and no service-account write access. Create separate root-owned
+private (0700) and status (0755) directories and a queue writable only by the
+service account; configure `SHIROTERM_UPDATE_INBOX` and
+`SHIROTERM_UPDATE_STATUS` in the unprivileged service. Adapt the worker's
+ReadWritePaths to the actual dedicated directories, and enable its timer.
+Only authenticated administrators can request checks and explicitly install a
+verified release from the web console. The service never receives root access.
+
+The native worker verifies the signed manifest and archive hash, rejects unsafe
+archive entries, saves the previous application and data, checks the HTTPS
+version/protocol endpoint using the configured CA, and attempts rollback on
+failure. Backups and failed-release data are retained privately. This is an
+application update, not an operating-system or runtime update. Test on a clone
+before enabling it on an existing production service. A failed upgrade may
+require recovery of changes made between startup and rollback.
