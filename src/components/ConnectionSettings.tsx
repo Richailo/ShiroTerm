@@ -72,6 +72,9 @@ export default function ConnectionSettings({onClose,onChange}:{onClose:()=>void;
       </>:<>
         <label className="check-row"><input type="checkbox" checked={settings.WinBoxAuto}
           onChange={e=>update({WinBoxAuto:e.target.checked})}/> Auto-detect WinBox</label>
+        <label className="check-row"><input type="checkbox" checked={!!settings.WinBoxSecureAutoFill}
+          onChange={e=>update({WinBoxSecureAutoFill:e.target.checked})}/> Secure AutoFill (Windows, experimental)</label>
+        <p className="info-note">Use saved vault passwords only with a verified MikroTik process and recognized masked login form. No command-line password, clipboard or keyboard simulation. If the form cannot be verified, sign in manually.</p>
         <div className="serial-port-choice">
           <label className="field">WinBox executable path<input placeholder="Automatic detection or choose WinBox.exe" value={settings.WinBoxPath} onChange={e=>{
             update({WinBoxPath:e.target.value});setInfo(null);
