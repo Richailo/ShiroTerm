@@ -42,3 +42,13 @@ test('unverified publisher or unrecognized window does not access the password',
   }}),'unsupported');
   assert.equal(reads,0);
 });
+
+test('specific refusal does not access the password',async t=>{
+  const {helperPath}=await fixture(t);let reason='',reads=0;
+  const result=await secureAutoFill(candidate,opened,{helperPath,platform:'win32',startedAt:Date.now(),
+    verifyPublisher:async()=>true,onReason:value=>{reason=value;},passwordForHost:()=>{reads++;throw Error('forbidden');},run:()=>{
+      const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.kill=()=>{};
+      setImmediate(()=>{child.stdout.write('REFUSED remember-password-enabled\r\n');child.emit('close',4);});return child;
+    }});
+  assert.equal(result,'unsupported');assert.equal(reason,'remember-password-enabled');assert.equal(reads,0);
+});
