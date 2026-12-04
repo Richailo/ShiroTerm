@@ -184,6 +184,7 @@ app.whenReady().then(()=>{
     clipboard.writeText(text);return true;
   });
   ipcMain.handle('clipboard:read',()=>clipboard.readText('clipboard'));
+  ipcMain.handle('password:sync-save',(_event,kind,id,password,version,expected)=>store.saveSyncedPassword(kind,id,password,version,expected));
   ipcMain.handle('password:save',(_event,id,password)=>{
     if(!limited(id,100))throw new Error('Invalid host id');
     store.savePassword(id,password);return true;
