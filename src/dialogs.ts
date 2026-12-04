@@ -45,7 +45,7 @@ function next(){
   panel.append(actions);
   panel.addEventListener('cancel',event=>{event.preventDefault();finish(cancel);});
   panel.addEventListener('close',()=>finish(cancel));
-  document.body.append(panel);
+  (document.querySelector('.app')||document.body).append(panel);
   try{
     panel.showModal();
     const focus=actions.children[cancel] as HTMLElement|undefined;
