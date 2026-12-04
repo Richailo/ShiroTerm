@@ -395,6 +395,7 @@ const {chromium}=require('playwright-core');
       await enableVault.click();
       await page.getByRole('dialog').getByRole('button',{name:'Enable',exact:true}).click();
       await page.getByRole('button',{name:/Lab SSH/}).waitFor();
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth),0,'Enabled Vaultwarden manager must not overflow');
       await page.getByRole('button',{name:/Protected login/}).click();
       assert.equal(await page.getByRole('button',{name:'Move to trash',exact:true}).count(),0);
       assert.equal(await page.getByText('Read-only.',{exact:false}).count(),1);
