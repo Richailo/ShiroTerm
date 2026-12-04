@@ -58,7 +58,7 @@ const {chromium}=require('playwright-core');
           ],
             Credentials:[{Id:'cred-demo',Name:'Network Operators',User:'operator',Notes:'',HasStoredPassword:true}],
             imported:true}),
-          saveHost:async host=>{window.__savedHost=host;return host;},removeHost:async()=>true,
+          saveHost:async host=>{window.__savedHost=host;if(host.Protocol==='WINBOX'){const i=rows.findIndex(x=>x.Id===host.Id);if(i>=0)rows[i]=host;}return host;},removeHost:async()=>true,
           saveCredential:async item=>item,removeCredential:async()=>true,
           saveCredentialPassword:async()=>true,
           savePassword:async()=>true,
@@ -824,7 +824,7 @@ const {chromium}=require('playwright-core');
         'Middle mouse button closes only clicked session tab');
       await page.locator('.title-tabs .title-tab-home').click();
       await page.locator('.host-card').filter({hasText:'Production gateway'}).getByRole('button',{name:'Edit Production gateway'}).click();
-      const inspector=page.locator('.host-inspector');
+      const inspector=page.locator('.inspector-content');
       await inspector.locator('select').filter({has:page.locator('option[value="WINBOX"]')}).selectOption('WINBOX');
       await inspector.getByLabel('Password',{exact:true}).fill('fixture-winbox-password');
       await inspector.getByLabel('Save encrypted password and sync with my other devices').check();
