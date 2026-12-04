@@ -320,6 +320,17 @@ export default function App(){
   const tabPointerRef=useRef<{id:string;x:number;y:number;dragging:boolean;target:string|null}|null>(null);
   const suppressTabClickRef=useRef<string|null>(null);
   const [notice,setNotice]=useState('');
+  useEffect(()=>{
+    let last='';
+    const notify=(state:import('./types').UpdateStatus)=>{
+      if(state.phase==='available'&&state.preferences.notifications&&state.latest&&state.latest!==last){
+        last=state.latest;setNotice('ShiroTerm '+state.latest+' is available. Open Check for Updates to install it.');
+      }
+    };
+    const unsubscribe=window.shiro.onUpdateStatus?.(notify);
+    void window.shiro.updateStatus?.().then(notify).catch(()=>{});
+    return()=>unsubscribe?.();
+  },[]);
   const [winBoxHelp,setWinBoxHelp]=useState(false);
   const [verify,setVerify]=useState<SshEvent|null>(null);
   const [themePrefs,setThemePrefs]=useState<TerminalThemePreferences>(readThemePreferences);
@@ -672,7 +683,7 @@ export default function App(){
     const hotkeys=(event:KeyboardEvent)=>{
       if(event.defaultPrevented||!event.ctrlKey||event.metaKey||event.altKey)return;
       if(authentication||verify||document.querySelector(
-        '.credential-modal,.modal-overlay,.sftp-dialog-backdrop'))return;
+        '.credential-modal,.modal-overlay,.sftp-dialog-backdrop,dialog[open]'))return;
       if(event.key==='Tab'){
         event.preventDefault();
         setTabMenu(null);
