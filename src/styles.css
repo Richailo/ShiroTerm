@@ -1543,3 +1543,6 @@ button{background:none;border:0}button svg{flex-shrink:0}
 .shiro-dialog-actions button{min-width:84px;min-height:36px;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
 .shiro-dialog-danger{background:#bd485b;color:#fff;border:1px solid #d15e70}
 .shiro-dialog-danger:hover{background:#ce5265}
+
+/* MikroTik wordmark needs more horizontal room than square OS glyphs. */
+.host-symbol .platform-routeros svg{width:37px;height:29px;max-width:90%}.titlebar .title-tab>.platform-routeros>svg{width:20px;max-width:90%}
