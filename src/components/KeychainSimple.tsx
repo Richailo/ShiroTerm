@@ -1,63 +1,60 @@
 import {confirmAction} from '../dialogs';
 import {useEffect,useRef,useState} from 'react';
-import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2,ExternalLink} from 'lucide-react';
+import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2} from 'lucide-react';
 import type {Credential,Host,Session,SshKey,VaultServerItem,VaultServerStatus} from '../types';
 import SshKeys from './SshKeys';
+import VaultwardenManager from './VaultwardenManager';
 const explain=(error:unknown)=>error instanceof Error?error.message:String(error);
 export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
   items:Credential[];keys:SshKey[];hosts:Host[];sessions:Session[];onChange:()=>Promise<void>;
 }){
-  const [tab,setTab]=useState<'credentials'|'ssh'>('credentials');
+  const [tab,setTab]=useState<'credentials'|'ssh'|'vaultwarden'>('credentials');
   const [selected,setSelected]=useState<Credential|null>(null);
   const baseRecord=useRef<Credential|null>(null);
   const [editingExisting,setEditingExisting]=useState(false);
   const [password,setPassword]=useState('');
   const [syncPassword,setSyncPassword]=useState(true);
   const [clearPassword,setClearPassword]=useState(false);
-  const [vaultPassword,setVaultPassword]=useState('');
   const [vaultStatus,setVaultStatus]=useState<VaultServerStatus|null>(null);
   const [vaultItems,setVaultItems]=useState<VaultServerItem[]>([]);
   const [busy,setBusy]=useState(false);
-  const [vaultBusy,setVaultBusy]=useState(false);
   const [error,setError]=useState('');
   const [message,setMessage]=useState('');
   useEffect(()=>{
     if(editingExisting&&selected&&!items.some(item=>item.Id===selected.Id)){
       setSelected(null);setEditingExisting(false);
-      setPassword('');setVaultPassword('');
+      setPassword('');
     }
   },[items,editingExisting,selected]);
   const refreshInFlight=useRef(false);
   const refreshVault=async(silent=false)=>{
     if(refreshInFlight.current)return;
     refreshInFlight.current=true;
-    if(!silent)setVaultBusy(true);
     try{
       const status=await window.shiro.vaultStatus();
       setVaultStatus(status);
       setVaultItems(status.connected?(await window.shiro.vaultItems()).items:[]);
-    }catch(error){if(!silent)setError(explain(error));}
-    finally{refreshInFlight.current=false;if(!silent)setVaultBusy(false);}
+    }catch(error){setVaultStatus(null);setVaultItems([]);if(!silent)setError(explain(error));throw error;}
+    finally{refreshInFlight.current=false;}
   };
   useEffect(()=>{
-    void refreshVault();
-    const unlisten=window.shiro.onSyncRestored(()=>void refreshVault());
+    void refreshVault().catch(()=>{});
+    const unlisten=window.shiro.onSyncRestored(()=>void refreshVault().catch(()=>{}));
     void window.shiro.syncReady().then(state=>{
-      if(state.connected)void refreshVault();
+      if(state.connected)void refreshVault().catch(()=>{}).catch(()=>{});
     }).catch(()=>{});
-    const timer=window.setInterval(()=>void refreshVault(true),15000);
-    return()=>{unlisten();window.clearInterval(timer);};
+    return()=>unlisten();
   },[]);
   const open=(credential:Credential)=>{
     setEditingExisting(true);
     baseRecord.current={...credential};setSelected({...credential});setPassword('');setClearPassword(false);
-    setVaultPassword('');setError('');setMessage('');
+    setError('');setMessage('');
   };
   const create=()=>{
     setEditingExisting(false);
     baseRecord.current=null;setSelected({Id:crypto.randomUUID(),Name:'',User:'',Notes:'',
       VaultItemId:'',HasStoredPassword:false});
-    setPassword('');setVaultPassword('');setClearPassword(false);
+    setPassword('');setClearPassword(false);
     setError('');setMessage('');
   };
   const update=(delta:Partial<Credential>)=>
@@ -96,32 +93,6 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     }catch(error){setError(explain(error));}
     finally{setBusy(false);}
   };
-  const saveVaultwarden=async()=>{
-    if(!selected||!vaultStatus?.connected||!vaultPassword)return;
-    if(!selected.Name.trim()||!selected.User.trim()){
-      setError('Uzupełnij nazwę i użytkownika przed zapisem do Vaultwarden.');return;
-    }
-    const linked=selected.VaultItemId?
-      vaultItems.find(item=>item.id===selected.VaultItemId):null;
-    if(selected.VaultItemId&&(!linked||linked.organization||!linked.revisionDate)){
-      setError('Nie można zmienić tego wpisu. Odśwież Vaultwarden i wybierz osobisty login.');
-      return;
-    }
-    if(!await confirmAction((linked?'Zaktualizować':'Utworzyć')+' login w Vaultwarden dla '+selected.Name+'?'))return;
-    setVaultBusy(true);setError('');setMessage('');
-    try{
-      const body={name:selected.Name.trim(),username:selected.User.trim(),
-        password:vaultPassword};
-      const result=linked?await window.shiro.vaultUpdateItem({
-        ...body,itemId:linked.id,expectedRevision:linked.revisionDate}):
-        await window.shiro.vaultCreateItem(body);
-      const saved=await window.shiro.saveCredential({...selected,VaultItemId:result.id},baseRecord.current);
-      baseRecord.current=saved;await onChange();setSelected(saved);setVaultPassword('');
-      setVaultItems((await window.shiro.vaultItems()).items);
-      setMessage('Hasło zapisane w Vaultwarden na serwerze.');
-    }catch(error){setError(explain(error));}
-    finally{setVaultBusy(false);}
-  };
   return <div className="feature-screen keychain-simple">
     <header className="feature-header">
       <div><h2><KeyRound size={20}/> Keychain</h2>
@@ -131,8 +102,9 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     <div className="keychain-tabs" aria-label="Keychain sections">
       <button className="secondary-button" aria-pressed={tab==='credentials'} onClick={()=>setTab('credentials')}>Poświadczenia</button>
       <button className="secondary-button" aria-pressed={tab==='ssh'} onClick={()=>setTab('ssh')}>SSH Keys</button>
+      <button className="secondary-button" aria-pressed={tab==='vaultwarden'} onClick={()=>{setTab('vaultwarden');void refreshVault().catch(()=>{});}}>Vaultwarden{vaultStatus?.enabled?'':' · Off'}</button>
     </div>
-    {tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
+    {tab==='vaultwarden'?<VaultwardenManager status={vaultStatus} items={vaultItems} credentials={items} refresh={()=>refreshVault()} onChange={onChange}/>:tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
       <aside className="keychain-list">
         <div className="keychain-list-title">Poświadczenia <span>{items.length}</span></div>
         {items.map(item=><button key={item.Id} className={'keychain-entry '+
@@ -178,37 +150,23 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
               onClick={()=>void save()}><Save size={16}/> Zapisz</button>
           </div>
           <details className="keychain-advanced">
-            <summary>Więcej opcji — Vaultwarden i notatki</summary>
+            <summary>Więcej opcji — notatki{vaultStatus?.enabled?' i Vaultwarden':''}</summary>
             <div className="keychain-advanced-content">
-              <div className="keychain-vault-status">
-                <ShieldCheck size={17}/>
-                <span>Vaultwarden: {vaultStatus?.connected?
-                  'połączony jako '+vaultStatus.account:'nieodblokowany na serwerze'}</span>
-                <button className="secondary-button" disabled={vaultBusy}
-                  onClick={()=>void refreshVault()}>Odśwież</button>
-                <button className="secondary-button" onClick={()=>void window.shiro.syncOpenConsole()}>
-                  <ExternalLink size={15}/> Panel serwera</button>
-              </div>
-              <label>Powiązany wpis Vaultwarden
+              {vaultStatus?.enabled&&<label>Powiązany wpis Vaultwarden
                 <select value={selected.VaultItemId||''}
-                  onChange={e=>update({VaultItemId:e.target.value})}>
+                  disabled={!vaultStatus.connected}
+                  onChange={e=>{
+                    const item=vaultItems.find(v=>v.id===e.target.value);
+                    if(item?.reprompt)return;
+                    update({VaultItemId:e.target.value,...(item?{User:item.username}:{})});
+                  }}>
                   <option value="">Brak powiązania</option>
                   {selected.VaultItemId&&!vaultItems.some(v=>v.id===selected.VaultItemId)&&
                     <option value={selected.VaultItemId}>Wcześniej powiązany wpis</option>}
-                  {vaultItems.map(item=><option key={item.id} value={item.id}>
-                    {item.name}{item.username?' · '+item.username:''}</option>)}
+                  {vaultItems.filter(item=>!item.reprompt&&item.username).map(item=><option key={item.id} value={item.id}>
+                    {item.name} · {item.username}</option>)}
                 </select>
-              </label>
-              {vaultStatus?.connected&&<div className="keychain-vault-write">
-                <label>Hasło do zapisania w Vaultwarden
-                  <input type="password" autoComplete="new-password"
-                    value={vaultPassword} onChange={e=>setVaultPassword(e.target.value)}/></label>
-                <button className="secondary-button"
-                  disabled={!vaultPassword||vaultBusy||busy}
-                  onClick={()=>void saveVaultwarden()}>
-                  {selected.VaultItemId?'Zaktualizuj login':'Utwórz login w Vaultwarden'}
-                </button>
-              </div>}
+              </label>}
               <label>Notatki<textarea value={selected.Notes} rows={3}
                 onChange={e=>update({Notes:e.target.value})}/></label>
             </div>
