@@ -564,7 +564,9 @@ class SyncClient {
   async setVaultEnabled(enabled){
     this.requireLogin();
     if(typeof enabled!=='boolean'||!this.store?.dir)throw Error('Invalid Vaultwarden integration preference.');
-    if(this.vaultOperations)throw Error('A Vaultwarden operation is in progress. Try again shortly.');
+    if(this.vaultOperations||this.vaultPreferenceBusy)throw Error('A Vaultwarden operation is in progress. Try again shortly.');
+    this.vaultPreferenceBusy=true;
+    try{
     const scope={user:this.user,endpoint:this.endpoint,token:this.token,epoch:this.restoreEpoch};
     if(enabled){
       const features=await this.request('GET','/v1/capabilities');
@@ -579,16 +581,23 @@ class SyncClient {
       fs.renameSync(temp,file);
     }finally{if(fs.existsSync(temp))fs.unlinkSync(temp);}
     return this.vaultEnabled();
+    }finally{this.vaultPreferenceBusy=false;}
   }
   async vaultRequest(method,resource,payload){
     this.requireLogin();
     if(!this.vaultEnabled())throw Error('Enable Vaultwarden integration in Keychain first.');
+    if(this.vaultPreferenceBusy)throw Error('Vaultwarden integration preference is changing.');
     const token=this.token,user=this.user,endpoint=this.endpoint,epoch=this.restoreEpoch;
     this.vaultOperations=(this.vaultOperations||0)+1;
     try{
+      const sameAccount=()=>this.token===token&&this.user===user&&this.endpoint===endpoint&&this.restoreEpoch===epoch&&this.vaultEnabled();
+      if(resource==='/v1/vault/password'){
+        const capabilities=await this.request('GET','/v1/capabilities');
+        if(capabilities.vaultManagement!==1)throw Error('Upgrade ShiroTerm Sync Server to retrieve Vaultwarden passwords safely.');
+        if(!sameAccount())throw Error('The active Vaultwarden account changed. Reopen the vault.');
+      }
       const result=await this.request(method,resource,payload);
-      if(this.token!==token||this.user!==user||this.endpoint!==endpoint||this.restoreEpoch!==epoch||!this.vaultEnabled())
-        throw Error('The active Vaultwarden account changed. Reopen the vault.');
+      if(!sameAccount())throw Error('The active Vaultwarden account changed. Reopen the vault.');
       return result;
     }finally{this.vaultOperations--;}
   }
@@ -600,7 +609,7 @@ class SyncClient {
   async vaultSync(){return this.vaultRequest('POST','/v1/vault/sync',{});}
   async vaultItems(){return this.vaultRequest('GET','/v1/vault/items');}
   async vaultDisconnect(){return this.vaultRequest('POST','/v1/vault/disconnect',{});}
-  async vaultPassword(itemId,expectedUsername){const response=await this.vaultRequest('POST','/v1/vault/password',{itemId,expectedUsername});return response.password;}
+  async vaultPassword(itemId,expectedUsername){if(typeof expectedUsername!=='string'||!expectedUsername)throw Error('A linked Vaultwarden username is required.');const response=await this.vaultRequest('POST','/v1/vault/password',{itemId,expectedUsername});return response.password;}
   async vaultCreateItem(input){return this.vaultRequest('POST','/v1/vault/item/create',input);}
   async vaultUpdateItem(input){return this.vaultRequest('POST','/v1/vault/item/update',input);}
   async vaultDeleteItem(input){return this.vaultRequest('POST','/v1/vault/item/delete',input);}
