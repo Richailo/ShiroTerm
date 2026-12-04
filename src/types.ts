@@ -130,6 +130,9 @@ export interface ShiroBridge {
   vaultDirectInstall():Promise<boolean>;
   vaultDirectLogin(input:{server:string;email:string;password:string;code?:string}):Promise<boolean>;
   vaultDirectLock():Promise<boolean>;
+  vaultDirectCertificateInfo(server:string):Promise<{subject:string;fingerprint:string;validTo:string}|null>;
+  vaultDirectCertificateImport(server:string):Promise<{subject:string;fingerprint:string;validTo:string}|null>;
+  vaultDirectCertificateRemove(server:string):Promise<boolean>;
   vaultDirectItems(id:string):Promise<{items:VaultServerItem[]}>;
   vaultDirectRefresh(id:string):Promise<VaultServerStatus>;
   vaultDirectCreate(id:string,input:{name:string;username:string;password:string}):Promise<VaultWriteResult>;
