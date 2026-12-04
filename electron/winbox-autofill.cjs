@@ -5,10 +5,10 @@ const {spawn}=require('node:child_process');
 const {applicationEnvironment}=require('./winbox.cjs');
 
 async function secureAutoFill(candidate,opened,{startedAt,passwordForHost,verifyPublisher,run=spawn,platform=process.platform,
-  helperPath=path.join(process.resourcesPath||'', 'shiroterm-winbox-autofill.exe'),onReason=()=>{}}={}){
+  helperPath=path.join(process.resourcesPath||'', 'shiroterm-winbox-autofill.exe'),onReason=()=>{},verifiedBeforeLaunch=false}={}){
   if(platform!=='win32'||!opened.launched||!opened.prefilled||!opened.username||!opened.target)return 'unsupported';
   // The caller verifies the signed executable before launch. Revalidate before transmitting a secret.
-  if(!await verifyPublisher(candidate.executable))return 'unverified';
+  if(!verifiedBeforeLaunch&&!await verifyPublisher(candidate.executable))return 'unverified';
   let helper=helperPath;
   if(!path.isAbsolute(helper)||!(await fs.stat(helper).catch(()=>null))?.isFile()){
     helper=path.join(__dirname,'..','native','bin',platform+'-'+process.arch,'shiroterm-winbox-autofill.exe');
@@ -54,7 +54,7 @@ async function secureAutoFill(candidate,opened,{startedAt,passwordForHost,verify
             child.stdin.end(packet,()=>packet.fill(0));
           })().catch(()=>finish('unsupported'));
         }else if(line==='SUBMITTED'&&sent&&!submitted)submitted=true;
-        else if(/^REFUSED (window-not-ready|masked-field-not-unique|remember-control-not-unique|connect-control-not-unique|identity-fields-not-unique|unsupported-control-pattern|remember-password-enabled|connection-identity-mismatch|multiple-login-forms|process-identity|automation-error)$/.test(line)){
+        else if(/^REFUSED (window-not-ready|masked-field-not-unique|remember-control-not-unique|connect-control-not-unique|identity-fields-not-unique|unsupported-control-pattern|remember-password-enabled|connection-identity-mismatch|multiple-login-forms|unexpected-password-field|process-identity|automation-error)$/.test(line)){
           reason(line.slice(8));finish('unsupported');return;
         }
         else{finish('unsupported');return;}
