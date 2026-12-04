@@ -414,6 +414,7 @@ export default function App(){
     }).catch(()=>{});
     return()=>{active=false;unsubscribe();};
   },[refreshProfiles]);
+  const syncWake=useRef<()=>void>(()=>{});
   useEffect(()=>{
     let active=true,running=false,lastConflict='';
     const tick=async()=>{
@@ -438,11 +439,17 @@ export default function App(){
       finally{running=false;}
     };
     void tick();
-    const timer=window.setInterval(()=>void tick(),10000);
+    syncWake.current=()=>void tick();
+    const timer=window.setInterval(()=>void tick(),2000);
     const online=()=>void tick();
     window.addEventListener('online',online);
-    return ()=>{active=false;window.clearInterval(timer);window.removeEventListener('online',online);};
+    return ()=>{active=false;syncWake.current=()=>{};window.clearInterval(timer);window.removeEventListener('online',online);};
   },[refreshProfiles]);
+  useEffect(()=>{
+    // Coalesce a burst of committed edits, without waiting for the next poll.
+    const timer=window.setTimeout(()=>syncWake.current(),250);
+    return()=>window.clearTimeout(timer);
+  },[profiles,themePrefs]);
   useEffect(()=>{
     window.shiro.profiles().then(setProfiles).catch(err=>setNotice(String(err))).finally(()=>setBooting(false));
     return window.shiro.onSshEvent(e=>{
