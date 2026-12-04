@@ -16,13 +16,21 @@ async function fixture(t){
   await fs.mkdir(source,{recursive:true});
   for(const name of ['main.cjs','native-main.cjs'])await fs.writeFile(path.join(source,name),'// test fixture');
   await fs.writeFile(path.join(source,'package.json'),JSON.stringify({version:'0.3.2'}));
+  await fs.mkdir(path.join(source,'lib','nested'),{recursive:true});
+  await fs.writeFile(path.join(source,'lib','nested','module.cjs'),'module.exports=42;');
   const artifact=path.join(root,'release.tar.gz');
   await exec('/usr/bin/tar',['-czf',artifact,'-C',path.dirname(source),'app']);
   return {root,source,artifact};
 }
 test('native updater extracts regular signed-package layout and rejects links',{skip:!linux},async t=>{
   const f=await fixture(t);
-  const dir=await extractNative(f.artifact,path.join(f.root,'good'),1024*1024);
+  const previousUmask=process.umask(0o077);
+  let dir;
+  try{dir=await extractNative(f.artifact,path.join(f.root,'good'),1024*1024);}
+  finally{process.umask(previousUmask);}
+  for(const name of ['','lib','lib/nested'])assert.equal((await fs.stat(path.join(dir,name))).mode&0o777,0o755);
+  assert.equal((await fs.stat(path.join(dir,'lib/nested/module.cjs'))).mode&0o777,0o644);
+  assert.equal((await fs.stat(path.join(f.root,'good'))).mode&0o777,0o700);
   assert.equal(JSON.parse(await fs.readFile(path.join(dir,'package.json'))).version,'0.3.2');
   await fs.symlink('/etc/passwd',path.join(f.source,'unsafe'));
   const bad=path.join(f.root,'bad.tar.gz');
