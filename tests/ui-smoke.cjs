@@ -33,6 +33,9 @@ const {chromium}=require('playwright-core');
           KeyFile:'',JumpHost:'',AutoReconnect:false,SshKeepAliveSeconds:30
         }));
         const listeners=[];
+        let vwEnabled=false,vwLocked=false,vwCalls=0;
+        const vwRows=[{id:'vw-fixture-1',name:'Lab SSH',username:'operator',revisionDate:'revision-1',organization:false},{id:'vw-fixture-2',name:'Protected login',username:'admin',revisionDate:'revision-1',organization:false,reprompt:true}];
+        window.__vaultCalls=()=>vwCalls;
         window.__lastSession='';
         window.__listCount=0;
         window.__cancelledRetry='';
@@ -49,8 +52,15 @@ const {chromium}=require('playwright-core');
           syncReady:async()=>({connected:false,url:'',autoConflicts:[]}),
           syncAutoTick:async()=>({connected:false,autoConflicts:[]}),
           onSyncRestored:()=>()=>{},
-          vaultEnabled:async()=>false,
-          vaultStatus:async()=>({enabled:false,configured:false,connected:false}),
+          vaultEnabled:async()=>vwEnabled,
+          vaultSetEnabled:async value=>{vwEnabled=value;return value;},
+          vaultStatus:async()=>{vwCalls++;return {enabled:vwEnabled,configured:true,connected:!vwLocked,account:'fixture@example.test'};},
+          vaultItems:async()=>{vwCalls++;return {items:vwRows.map(row=>({...row}))};},
+          vaultRefresh:async()=>({configured:true,connected:!vwLocked}),
+          vaultDisconnect:async()=>{vwLocked=true;return {configured:true,connected:false};},
+          vaultCreateItem:async input=>{const row={id:'vw-fixture-new',name:input.name,username:input.username,revisionDate:'revision-1',organization:false};vwRows.push(row);return row;},
+          vaultUpdateItem:async input=>{const row=vwRows.find(item=>item.id===input.itemId);if(row.revisionDate!==input.expectedRevision)throw Error('Stale edit');Object.assign(row,{name:input.name,username:input.username,revisionDate:'revision-2'});return row;},
+          vaultDeleteItem:async input=>{const index=vwRows.findIndex(item=>item.id===input.itemId&&item.revisionDate===input.expectedRevision);if(index<0)throw Error('Stale delete');vwRows.splice(index,1);return {deleted:true,id:input.itemId};},
           commanderHome:async()=>'C:\\fixture',
           commanderLocalList:async folder=>({folder,entries:[]}),
           onCommanderProgress:()=>()=>{},
@@ -377,6 +387,36 @@ const {chromium}=require('playwright-core');
       await page.getByPlaceholder('Zapisane — pozostaw puste, aby zachować').waitFor();
       const credentialsOverflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
       assert.equal(credentialsOverflow,0,'Keychain must not overflow horizontally');
+      await page.getByRole('button',{name:'Vaultwarden · Off',exact:true}).click();
+      const enableVault=page.getByRole('checkbox',{name:'Enable Vaultwarden integration'});
+      await enableVault.waitFor();
+      assert.equal(await enableVault.isChecked(),false);
+      assert.equal(await page.evaluate(()=>window.__vaultCalls()),0,'Disabled integration must not query server');
+      await enableVault.check();
+      await page.getByRole('dialog').getByRole('button',{name:'Enable',exact:true}).click();
+      await page.getByRole('button',{name:/Lab SSH/}).waitFor();
+      await page.getByRole('button',{name:/Protected login/}).click();
+      assert.equal(await page.getByRole('button',{name:'Move to trash',exact:true}).count(),0);
+      assert.equal(await page.getByText('Read-only.',{exact:false}).count(),1);
+      await page.getByRole('button',{name:'New login',exact:true}).click();
+      await page.locator('.keychain-editor').getByLabel('Name',{exact:true}).fill('Fixture new login');
+      await page.locator('.keychain-editor').getByLabel('Username',{exact:true}).fill('fixture-user');
+      await page.locator('.keychain-editor').getByLabel('Password',{exact:true}).fill('fixture-vault-password');
+      await page.locator('.keychain-editor').getByRole('button',{name:'Save',exact:true}).click();
+      await page.getByRole('button',{name:/Fixture new login/}).click();
+      await page.locator('.keychain-editor').getByLabel('Name',{exact:true}).fill('Fixture renamed login');
+      await page.locator('.keychain-editor').getByRole('button',{name:'Save',exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Continue',exact:true}).click();
+      await page.getByRole('button',{name:/Fixture renamed login/}).click();
+      await page.getByRole('button',{name:'Move to trash',exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Move to trash',exact:true}).click();
+      await page.getByRole('button',{name:/Fixture renamed login/}).waitFor({state:'detached'});
+      await enableVault.uncheck();
+      await page.getByRole('button',{name:'Vaultwarden · Off',exact:true}).waitFor();
+      assert.equal(await page.getByRole('button',{name:/Lab SSH/}).count(),0);
+      const vaultOverflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
+      assert.equal(vaultOverflow,0,'Vaultwarden manager must not overflow horizontally');
+
       await page.locator('.sidebar button.nav-link').first().click({timeout:3000});
       await page.locator('.host-card').nth(1).dblclick();
       await page.getByRole('form',{name:'SSH authentication'}).waitFor();
