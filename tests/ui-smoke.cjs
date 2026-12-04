@@ -61,7 +61,7 @@ const {chromium}=require('playwright-core');
           saveHost:async host=>{window.__savedHost=host;return host;},removeHost:async()=>true,
           saveCredential:async item=>item,removeCredential:async()=>true,
           saveCredentialPassword:async()=>true,
-          savePassword:async()=>true,
+          savePassword:async(id,password)=>{window.__winboxPasswordSaved={id,matched:password==='fixture-winbox-password'};return true;},
           selectKey:async()=>'C:\\fixture\\authorized-client.key',
           openRdp:async id=>{
             window.__openedRdp=id;
@@ -821,6 +821,16 @@ const {chromium}=require('playwright-core');
         totalBeforeMiddle);
       assert.equal(await page.getByRole('tab',{name:'Server 8'}).count(),0,
         'Middle mouse button closes only clicked session tab');
+      await page.locator('.title-tabs .title-tab-home').click();
+      await page.locator('.host-card').filter({hasText:'Production gateway'}).getByRole('button',{name:'Edit Production gateway'}).click();
+      const inspector=page.locator('.host-inspector');
+      await inspector.getByLabel('Protocol',{exact:true}).selectOption('WINBOX');
+      await inspector.getByLabel('Password',{exact:true}).fill('fixture-winbox-password');
+      await inspector.getByLabel('Keep password on this computer (encrypted)').check();
+      await inspector.getByRole('button',{name:'Save',exact:true}).click();
+      await page.waitForFunction(()=>window.__winboxPasswordSaved?.matched===true);
+      assert.equal(await page.evaluate(()=>window.__winboxPasswordSaved.id),'test-0');
+      await page.locator('.host-card').filter({hasText:'Production gateway'}).getByRole('img',{name:'MikroTik RouterOS'}).waitFor();
       assert.equal(errors.length,0,'Session tab actions must not throw: '+errors.join(' | '));
       summary.push({viewport:width+'x'+height,...result});
       await page.close();
