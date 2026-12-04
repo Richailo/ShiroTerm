@@ -47,7 +47,7 @@ async function main(){
   }));
   const notesFile=product==='desktop'?'../RELEASE_NOTES.md':'../server/RELEASE_NOTES.md';
   const notes=await fs.readFile(path.join(__dirname,notesFile),'utf8');
-  const manifest=validateManifest({schema:1,product,version,channel,notes,syncProtocol:3,packages},product);
+  const manifest=validateManifest({schema:1,product,version,channel,notes,syncProtocol:4,packages},product);
   const bytes=Buffer.from(JSON.stringify(manifest));
   const signature=crypto.sign(null,bytes,key);
   verifyManifest(bytes,signature,trusted,product);
