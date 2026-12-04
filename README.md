@@ -102,8 +102,10 @@ passphrase stays in memory; optionally select **Remember unlock in system secure
 storage** on a trusted device. This uses Electron safeStorage and refuses its
 Linux plaintext fallback. Signing out clears remembered unlocks.
 
-ShiroTerm checks the selected vault about every 10 seconds while open, and
-rotates through other unlocked vaults independently. First synchronization
+ShiroTerm checks small revision metadata about every two seconds while open,
+wakes after a 250 ms debounce on committed local edits, and rotates through
+other unlocked vaults independently. Unchanged snapshots are not downloaded
+or uploaded. First synchronization
 uses a conservative merge of both copies without inferring deletions.
 Subsequent checks use the encrypted common baseline, server revision checks
 and three-way reconciliation. Concurrent writes return HTTP 409 and retry
@@ -111,7 +113,10 @@ against the new revision. Conflicting edits to the same record or delete-versus-
 edit require an explicit choice; unrelated changes are preserved. Temporary
 network errors back off and are retried. A damaged local baseline or missing
 established server snapshot stops automatic writes until reviewed.
-Global theme preferences synchronize through Personal only. Local SSH passwords
+The Server web console lists encrypted vault revisions, device labels and dates.
+Restore copies a previous encrypted revision into a new revision using CAS;
+older encryption formats must be restored from an unlocked desktop. The server
+cannot display plaintext differences. Global theme preferences synchronize through Personal only. Local SSH passwords
 and file paths stay on the device; keys explicitly enabled for synchronization
 travel inside the encrypted vault snapshot.
 
