@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import {Activity,AlertCircle,CheckCircle,ClipboardCopy,RefreshCcw,Trash2} from 'lucide-react';
 import type {ActivityRecord,SshEvent} from '../types';
@@ -32,7 +33,7 @@ export default function Logs(){
       item=>item.toLowerCase().includes(q));
   }).reverse(),[rows,type,search]);
   const clear=async()=>{
-    if(!confirm('Clear the in-memory connection activity log?'))return;
+    if(!await confirmAction('Clear the in-memory connection activity log?'))return;
     try{await window.shiro.clearActivity();await refresh();}
     catch(e){setError(String(e));}
   };
