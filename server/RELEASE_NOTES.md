@@ -1,3 +1,11 @@
+ShiroTerm Sync Server 0.3.1 adds a live encrypted vault history in the web console.
+
+- View revisions, timestamps and device labels per owned vault.
+- Restore historical ciphertext into a new revision with compare-and-swap and CSRF protection.
+- Existing history remains readable; previous versions retain their ciphertext, subject to the configured retention limit.
+- Compatible with sync protocol 3 and existing SQLite data. Older encryption schemas cannot overwrite newer schemas.
+- Web history does not expose decrypted content.
+
 ShiroTerm Sync Server 0.3.0 advertises connection profile support and rejects
 snapshot downgrades after a vault starts using Serial or WinBox. Existing
 snapshots keep their revisions and SQLite tables.

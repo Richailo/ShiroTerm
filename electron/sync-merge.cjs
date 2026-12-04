@@ -31,14 +31,15 @@ function mergeRecords(baseRows,localRows,remoteRows,label,conflicts,preference){
       conflicts.push({section:label,id,
         name:String(local?.Name||remote?.Name||before?.Name||id).slice(0,128)});
       if(preference==='local'&&local!==undefined)picked.set(id,copy(local));
+      if(preference==='remote'&&remote!==undefined)picked.set(id,copy(remote));
     }else{
       const value=localChanged?local:remote;
       if(value!==undefined)picked.set(id,copy(value));
     }
   }
-  // Order local items first, then items newly seen on other devices.
+  // Keep server ordering stable; append locally created records.
   const ordered=[];
-  for(const id of [...l.keys(),...r.keys()]){
+  for(const id of [...r.keys(),...l.keys()]){
     if(picked.has(id)){ordered.push(picked.get(id));picked.delete(id);}
   }
   return ordered;
@@ -56,7 +57,7 @@ function mergeProfiles(base,local,remote,preference){
     for(const host of merged.Sessions){
       if(host.KeyId&&!ids.has(host.KeyId)){
         conflicts.push({section:'Sessions',id:host.Id,name:host.Name||host.Id});
-        if(preference==='local')delete host.KeyId;
+        if(preference==='local'||preference==='remote')delete host.KeyId;
       }
     }
   }
@@ -65,7 +66,7 @@ function mergeProfiles(base,local,remote,preference){
   const remoteChanged=!equal(base[key],remote[key]);
   if(localChanged && remoteChanged && !equal(local[key],remote[key]))
     conflicts.push({section:key,id:'theme',name:'Application themes'});
-  merged[key]=copy(localChanged?local[key]:remote[key])??null;
+  merged[key]=copy(preference==='remote'&&localChanged&&remoteChanged?remote[key]:localChanged?local[key]:remote[key])??null;
   return {merged,conflicts};
 }
 module.exports={mergeProfiles,equal,SECTIONS};

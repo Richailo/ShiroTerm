@@ -92,7 +92,7 @@ app.whenReady().then(()=>{
   ipcMain.handle('vault:disconnect',()=>sync.vaultDisconnect());
   ipcMain.handle('vault:item-create',(_event,input)=>sync.vaultCreateItem(input));
   ipcMain.handle('vault:item-update',(_event,input)=>sync.vaultUpdateItem(input));
-  ipcMain.handle('sync:login',(_event,input)=>sync.login(input));
+  ipcMain.handle('sync:login',(_event,input)=>sync.runManual(()=>sync.login(input)));
   ipcMain.handle('sync:pair-start',async(_event,input)=>{
     const label='ShiroTerm · '+require('node:os').hostname().slice(0,35);
     const result=await sync.pairStart({...input,label});
@@ -108,7 +108,7 @@ app.whenReady().then(()=>{
   ipcMain.handle('sync:pair-poll',()=>sync.pairPoll());
   ipcMain.handle('sync:pair-cancel',()=>sync.cancelPairing());
   ipcMain.handle('sync:open-console',()=>shell.openExternal(sync.consoleUrl()));
-  ipcMain.handle('sync:unlock',(_event,passphrase)=>sync.unlockProfiles(passphrase));
+  ipcMain.handle('sync:unlock',(_event,passphrase,remember)=>sync.runManual(()=>sync.unlockProfiles(passphrase,remember===true)));
   ipcMain.handle('sync:status',()=>sync.status());
   ipcMain.handle('sync:certificate-info',(_event,input)=>sync.certificates.info(input?.url));
   ipcMain.handle('sync:certificate-import',async(_event,input)=>{
@@ -149,29 +149,30 @@ app.whenReady().then(()=>{
   ipcMain.handle('vaults:select',async(_event,id)=>{
     if(connections.sessions.size||telnet.sessions.size)
       throw Error('Disconnect SSH / Telnet sessions before switching vaults');
-    return sync.selectProfileVault(id);
+    return sync.runManual(()=>sync.selectProfileVault(id));
   });
-  ipcMain.handle('sync:logout',()=>sync.signOut());
-  ipcMain.handle('sync:upload',(_event,replace,themes)=>sync.upload(replace===true,themes));
-  ipcMain.handle('sync:download',()=>sync.download());
-  ipcMain.handle('sync:auto-set',(_event,enabled)=>sync.setAuto(enabled));
-  ipcMain.handle('sync:auto-tick',(_event,themes)=>sync.autoTick(themes));
-  ipcMain.handle('sync:resolve-local',(_event,themes)=>sync.resolveKeepLocal(themes));
+  ipcMain.handle('sync:logout',()=>sync.runManual(()=>sync.signOut()));
+  ipcMain.handle('sync:upload',(_event,replace,themes)=>sync.runManual(()=>sync.upload(replace===true,themes)));
+  ipcMain.handle('sync:download',()=>sync.runManual(()=>sync.download()));
+  ipcMain.handle('sync:auto-set',(_event,enabled)=>sync.runManual(()=>sync.setAuto(enabled)));
+  ipcMain.handle('sync:auto-tick',(_event,themes)=>sync.autoSweep(themes));
+  ipcMain.handle('sync:resolve-remote',(_event,themes)=>sync.runManual(()=>sync.resolveKeepRemote(themes)));
+  ipcMain.handle('sync:resolve-local',(_event,themes)=>sync.runManual(()=>sync.resolveKeepLocal(themes)));
   ipcMain.handle('sync:history',()=>sync.history());
-  ipcMain.handle('sync:restore',(_event,revision)=>sync.restoreVersion(revision));
+  ipcMain.handle('sync:restore',(_event,revision)=>sync.runManual(()=>sync.restoreVersion(revision)));
   ipcMain.handle('profiles:list',()=>store.list());
-  ipcMain.handle('profiles:save',(_event,record)=>saveHostWithPort(store,serial,record));
-  ipcMain.handle('credentials:save',(_event,record)=>store.saveCredential(record));
-  ipcMain.handle('credentials:remove',(_event,id)=>{store.removeCredential(id);return true;});
+  ipcMain.handle('profiles:save',(_event,record,expected)=>saveHostWithPort(store,serial,record,expected));
+  ipcMain.handle('credentials:save',(_event,record,expected)=>store.saveCredential(record,expected));
+  ipcMain.handle('credentials:remove',(_event,id,expected)=>{store.removeCredential(id,expected);return true;});
   ipcMain.handle('credentials:password',(_event,id,password)=>{
     store.saveCredentialPassword(id,password);return true;
   });
-  ipcMain.handle('profiles:remove',(_event,id)=>{
+  ipcMain.handle('profiles:remove',(_event,id,expected)=>{
     if(!limited(id,100))throw new Error('Invalid id');
-    store.removeHost(id);return true;
+    store.removeHost(id,expected);return true;
   });
-  ipcMain.handle('snippets:save',(_event,snippet)=>store.saveSnippet(snippet));
-  ipcMain.handle('snippets:remove',(_event,id)=>store.removeSnippet(id));
+  ipcMain.handle('snippets:save',(_event,snippet,expected)=>store.saveSnippet(snippet,expected));
+  ipcMain.handle('snippets:remove',(_event,id,expected)=>store.removeSnippet(id,expected));
   ipcMain.handle('activity:list',()=>activity.list());
   ipcMain.handle('activity:clear',()=>activity.clear());
   ipcMain.handle('known:list',()=>store.knownHosts());

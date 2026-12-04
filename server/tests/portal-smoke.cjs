@@ -25,6 +25,21 @@ const {fixture,ADMIN_PASSWORD}=require('./helpers.cjs');
     assert.equal(approved.body.status,'approved');
     await page.getByRole('button',{name:'Refresh devices'}).click();
     await page.locator('#devices').getByText('Demo Windows desktop',{exact:true}).waitFor();
+    const {randomBytes}=require('node:crypto');
+    const blob=()=>({salt:randomBytes(16).toString('base64'),iv:randomBytes(12).toString('base64'),
+      tag:randomBytes(16).toString('base64'),data:randomBytes(48).toString('base64')});
+    const first=blob(),second=blob(),headers={Authorization:'Bearer '+approved.body.token};
+    assert.equal((await f.request('/v1/snapshot',{method:'PUT',headers,body:{expected_revision:0,blob:first}})).status,200);
+    assert.equal((await f.request('/v1/snapshot',{method:'PUT',headers,body:{expected_revision:1,blob:second}})).status,200);
+    await page.locator('#vault-history').getByText('Version 2 · Current',{exact:true}).waitFor();
+    await page.locator('#vault-history').getByText('Version 1',{exact:true}).waitFor();
+    page.once('dialog',dialog=>dialog.accept());
+    await page.locator('#vault-history .list-row').filter({hasText:'Version 1'}).getByRole('button',{name:'Restore',exact:true}).click();
+    await page.locator('#vault-history').getByText('Version 3 · Current',{exact:true}).waitFor();
+    await page.locator('#vault-history').getByText(/restored from 1/).waitFor();
+    assert.deepEqual((await f.request('/v1/snapshot',{headers})).body.blob,first);
+    assert.deepEqual((await f.request('/v1/history/2',{headers})).body.blob,second);
+
     await page.locator('#user-form [name=username]').fill('demo-user');
     await page.locator('#user-form [name=password]').fill('demo-account-password-fixture');
     await page.getByRole('button',{name:'Create account',exact:true}).click();

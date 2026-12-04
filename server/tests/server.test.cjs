@@ -180,3 +180,50 @@ test('optional Vaultwarden is harmless while disabled and rate limiting is bound
     assert.equal((await f.request('/v1/device/start',{body:{}})).headers['retry-after'],'60');
   }finally{await f.close();}
 });
+
+test('web history is account-scoped and restores ciphertext into a new revision with CAS and CSRF',async()=>{
+  const f=await fixture();
+  try{
+    const browser=await login(f),desktop=await device(f,browser,'FINN test');
+    const headers=bearer(desktop.token),one=blob(),two=blob();
+    await f.request('/v1/snapshot',{method:'PUT',headers,body:{expected_revision:0,blob:one}});
+    await f.request('/v1/snapshot',{method:'PUT',headers,body:{expected_revision:1,blob:two}});
+    const url='/console/api/vault-history?vault=personal';
+    assert.equal((await f.request(url)).status,401);
+    assert.equal((await f.request(url,{headers})).status,401);
+    const history=await f.request(url,{headers:browser.headers});
+    assert.equal(history.body.revision,2);
+    assert.deepEqual(history.body.versions.map(v=>v.revision),[2,1]);
+    assert.equal(history.body.versions[0].actor,'FINN test');
+    assert.equal(history.body.versions[0].blob,undefined);
+    const route='/console/api/vault-restore',input={vaultId:'personal',revision:1,expected_revision:2};
+    assert.equal((await f.request(route,{headers:{Cookie:browser.cookie,Origin:f.base},body:input})).status,403);
+    assert.equal((await f.request(route,{headers:browser.headers,body:{...input,expected_revision:1,revision:2}})).status,409);
+    const restored=await f.request(route,{headers:browser.headers,body:input});
+    assert.equal(restored.status,200);assert.equal(restored.body.revision,3);
+    const latest=(await f.request('/v1/snapshot',{headers})).body;
+    assert.deepEqual(latest.blob,one);
+    assert.deepEqual((await f.request('/v1/history/2',{headers})).body.blob,two);
+    const after=(await f.request(url,{headers:browser.headers})).body;
+    assert.equal(after.versions[0].kind,'restore');
+    assert.equal(after.versions[0].source_revision,1);
+    assert.equal((await f.request(route,{headers:browser.headers,body:input})).status,409);
+    const privateVault=(await f.request('/v1/profile-vaults',{headers,body:{name:'Private test'}})).body;
+    await f.request('/console/api/users',{headers:browser.headers,body:{username:'alice',password:'alice-password-fixture'}});
+    const alice=await login(f,'alice','alice-password-fixture');
+    assert.equal((await f.request('/console/api/vault-history?vault='+privateVault.id,{headers:alice.headers})).status,404);
+    assert.equal((await f.request(route,{headers:alice.headers,body:{...input,vaultId:privateVault.id}})).status,404);
+  }finally{await f.close();}
+});
+test('web restore cannot downgrade the encrypted snapshot format',async()=>{
+  const f=await fixture();
+  try{
+    const browser=await login(f),desktop=await device(f,browser),headers=bearer(desktop.token);
+    const old=blob(),newer={...blob(),salt:Buffer.concat([Buffer.from('STC3'),crypto.randomBytes(12)]).toString('base64')};
+    await f.request('/v1/snapshot',{method:'PUT',headers,body:{expected_revision:0,blob:old}});
+    await f.request('/v1/snapshot',{method:'PUT',headers,body:{expected_revision:1,blob:newer}});
+    const result=await f.request('/console/api/vault-restore',{headers:browser.headers,body:{vaultId:'personal',revision:1,expected_revision:2}});
+    assert.equal(result.status,409);
+    assert.equal((await f.request('/v1/snapshot',{headers})).body.revision,2);
+  }finally{await f.close();}
+});

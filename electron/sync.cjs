@@ -21,6 +21,9 @@ function serverOrigin(value) {
   return url.origin;
 }
 const {mergeProfiles,equal}=require('./sync-merge.cjs');
+const emptyProfile=()=>({Sessions:[],Folders:[],Credentials:[],Macros:[],ThemePreferences:null,imported:true});
+const validProfile=data=>data&&['Sessions','Folders','Credentials','Macros'].every(k=>Array.isArray(data[k]));
+const vaultStateFields=['passphrase','baseline','autoEnabled','autoPaused','autoState','autoError','autoConflicts','lastAutoSync','lastConflictRevision','revision','remoteExists','retryAt','retryCount','baselineInvalid'];
 class SyncClient {
   constructor(store) {
     this.store=store;
@@ -38,6 +41,10 @@ class SyncClient {
     this.remoteExists=false;
     this.baseline=null;
     this.autoEnabled=false;
+    this.autoPaused=false;this.baselineInvalid=false;
+    this.retryAt=0;this.retryCount=0;
+    this.vaultStates=new Map();
+    this.sweepBusy=false;this.manualBusy=false;this.sweepCursor=0;
     this.autoBusy=false;
     this.autoState='off';
     this.autoError='';
@@ -68,12 +75,19 @@ class SyncClient {
       autoEnabled:this.autoEnabled,autoReady:!!this.baseline,
       autoState:this.autoState,autoError:this.autoError,
       autoConflicts:this.autoConflicts,lastAutoSync:this.lastAutoSync,
+      vaultSyncStates:Object.fromEntries([...this.vaultStates].filter(([id])=>id!==this.vaultId)
+        .map(([id,s])=>[id,{autoEnabled:s.autoEnabled,autoState:s.autoState,lastAutoSync:s.lastAutoSync,conflictCount:s.autoConflicts?.length||0}])),
+      canRememberUnlock:secureStorageAvailable(this.store?.safeStorage),
       vaultwarden:'Vaultwarden is connected only through ShiroTerm Server; the desktop has no Bitwarden CLI dependency'};
   }
   logout() {
     this.restoreEpoch++;
     this.restoringSession=false;
     this.clearSessionFile();
+    this.clearRememberedUnlocks();
+    this.vaultStates.clear();this.authorizedVaults=null;this.vaultListAt=0;
+    this.metadataFailures=0;this.metadataRetryAt=0;
+    this.autoPaused=false;this.baselineInvalid=false;this.retryAt=0;this.retryCount=0;
     this.token='';this.sessionExpires=0;this.passphrase='';this.user='';this.revision=null;
     this.remoteExists=false;this.baseline=null;this.autoEnabled=false;
     this.autoBusy=false;this.autoState='off';this.autoError='';
@@ -103,6 +117,57 @@ class SyncClient {
     if(this.store.config?.KeySyncScope&&this.store.config.KeySyncScope!==this.keyScope)
       throw Error('This local SSH key vault is linked to a different Sync Server account.');
   }
+  get unlockFile(){
+    if(!this.store?.dir||!this.user||!this.endpoint)return null;
+    return path.join(this.store.dir,'sync-unlocks-'+crypto.createHash('sha256')
+      .update(JSON.stringify([this.endpoint,this.user])).digest('hex')+'.bin');
+  }
+  rememberedUnlocks(){
+    const file=this.unlockFile,storage=this.store?.safeStorage;
+    if(!file||!secureStorageAvailable(storage))return {};
+    try{
+      if(fs.statSync(file).size>500000)return {};
+      const saved=JSON.parse(storage.decryptString(fs.readFileSync(file)));
+      if(saved.version!==1||saved.endpoint!==this.endpoint||saved.user!==this.user)return {};
+      return Object.fromEntries(Object.entries(saved.vaults||{}).filter(([id,phrase])=>
+        (id==='personal'||/^[a-f0-9]{32}$/.test(id))&&typeof phrase==='string'&&phrase.length>=12&&phrase.length<=512));
+    }catch{return {};}
+  }
+  rememberUnlock(remember){
+    const file=this.unlockFile,storage=this.store?.safeStorage;
+    if(!file)return;
+    if(!secureStorageAvailable(storage)){
+      if(remember)throw Error('Secure system keyring is unavailable; the vault was not remembered.');
+      return;
+    }
+    const vaults=this.rememberedUnlocks();
+    if(remember)vaults[this.vaultId]=this.passphrase;else delete vaults[this.vaultId];
+    if(!Object.keys(vaults).length){fs.rmSync(file,{force:true});return;}
+    const temp=file+'.'+crypto.randomUUID()+'.tmp';
+    try{
+      fs.writeFileSync(temp,storage.encryptString(JSON.stringify({version:1,endpoint:this.endpoint,user:this.user,vaults})),{flag:'wx',mode:0o600});
+      fs.renameSync(temp,file);
+    }finally{fs.rmSync(temp,{force:true});}
+  }
+  clearRememberedUnlocks(){
+    const file=this.unlockFile;
+    if(file)try{fs.rmSync(file,{force:true});}catch{}
+  }
+  captureVaultState(){
+    return Object.fromEntries(vaultStateFields.map(key=>[key,this[key]]));
+  }
+  applyVaultState(state){
+    for(const key of vaultStateFields)this[key]=state[key];
+  }
+  async runManual(task){
+    if(this.manualBusy)throw Error('Another synchronization action is already queued.');
+    this.manualBusy=true;
+    try{
+      if(this.sweepDone)await this.sweepDone;
+      if(this.autoBusy)throw Error('Synchronization is busy; try again shortly.');
+      return await task();
+    }finally{this.manualBusy=false;}
+  }
   get baselineFile(){
     if(!this.store?.dir)return null;
     const id=crypto.createHash('sha256').update(this.keyScope).digest('hex');
@@ -110,25 +175,27 @@ class SyncClient {
   }
   saveBaseline(){
     const file=this.baselineFile;
-    if(!file||!this.baseline)return;
+    if(!file||!this.passphrase||this.baselineInvalid||(!this.baseline&&!this.autoPaused))return;
     const temp=file+'.'+crypto.randomUUID()+'.tmp';
     try{
-      fs.writeFileSync(temp,JSON.stringify({blob:this.encrypt(this.baseline),
-        enabled:this.autoEnabled}),{mode:0o600,flag:'wx'});
+      fs.writeFileSync(temp,JSON.stringify({blob:this.baseline?this.encrypt(this.baseline):null,
+        paused:this.autoPaused===true}),{mode:0o600,flag:'wx'});
       fs.renameSync(temp,file);
     }catch{this.autoError='The encrypted sync baseline could not be saved.';}
     finally{try{fs.rmSync(temp,{force:true});}catch{}}
   }
   loadBaseline(){
     const file=this.baselineFile;
-    if(!file)return;
-    try{
-      if(fs.statSync(file).size>2100000)return;
-      const cached=JSON.parse(fs.readFileSync(file,'utf8'));
+    if(!file||!fs.existsSync(file))return;
+    if(fs.statSync(file).size>2100000)throw Error('Saved sync baseline is too large.');
+    const cached=JSON.parse(fs.readFileSync(file,'utf8'));
+    if(cached.blob){
       this.baseline=this.decrypt(cached.blob);
-      this.autoEnabled=cached.enabled===true;
-      this.autoState=this.autoEnabled?'idle':'off';
-    }catch{this.baseline=null;}
+      if(!validProfile(this.baseline))throw Error('Saved sync baseline is invalid.');
+    }else if(cached.paused!==true)throw Error('Saved sync baseline is missing.');
+    this.autoPaused=cached.paused===true;
+    this.autoEnabled=!this.autoPaused;
+    this.autoState=this.autoEnabled?'idle':'off';
   }
   configureServer(value){
     const endpoint=serverOrigin(value);
@@ -158,7 +225,7 @@ class SyncClient {
     return true;
   }
   async restoreSession(){
-    if(this.token||this.pairing||!this.sessionFile||
+    if(this.manualBusy||this.token||this.pairing||!this.sessionFile||
        !secureStorageAvailable(this.store?.safeStorage))return false;
     if(this.restoreBusy)return this.restoreBusy;
     const epoch=this.restoreEpoch;
@@ -214,7 +281,7 @@ class SyncClient {
         }else{
           this.revision=remote.revision;this.remoteExists=!!remote.blob;
         }
-        this.baseline=null;this.autoEnabled=false;this.passphrase='';
+        this.baseline=null;this.baselineInvalid=false;this.autoPaused=false;this.autoEnabled=false;this.passphrase='';
         this.restoringSession=false;
         try{
           if(selected!==session.vaultId)this.saveSession();
@@ -345,14 +412,14 @@ class SyncClient {
     try{return await task;}
     finally{if(this.pairPollInFlight===task)this.pairPollInFlight=null;}
   }
-  async unlockProfiles(value){
+  async unlockProfiles(value,remember){
     this.requireLogin();
     this.checkKeyScope();
     const checkContext=this.captureContext();
     const passphrase=String(value||'');
     if(passphrase.length<12||passphrase.length>512)
       throw Error('Enter a separate profile encryption passphrase of at least 12 characters');
-    const previous=this.passphrase;
+    const previous=this.captureVaultState();
     this.passphrase=passphrase;
     try{
       const remote=await this.request('GET',this.snapshotPath);
@@ -362,12 +429,20 @@ class SyncClient {
         if(!['Sessions','Folders','Credentials','Macros'].every(k=>Array.isArray(data[k])))
           throw Error('Remote profile data is invalid');
       }
-      this.baseline=null;
-      if(remote.blob)this.loadBaseline();
+      this.baseline=null;this.baselineInvalid=false;this.autoPaused=false;this.autoEnabled=true;
+      this.autoState='idle';this.autoError='';this.autoConflicts=[];
+      this.retryAt=0;this.retryCount=0;
+      try{this.loadBaseline();}
+      catch{this.baselineInvalid=true;this.autoEnabled=false;this.autoPaused=true;this.autoState='error';
+        this.autoError='The saved synchronization baseline cannot be verified. Review both copies before enabling automatic sync.';}
       this.revision=remote.revision;this.remoteExists=!!remote.blob;
+      if(typeof remember==='boolean'){
+        try{this.rememberUnlock(remember);}
+        catch{this.autoError='The vault is unlocked for this session, but secure keyring storage failed.';}
+      }
       return this.status();
     }catch(err){
-      try{checkContext();this.passphrase=previous;}catch{}
+      try{checkContext();this.applyVaultState(previous);}catch{}
       if(err.status===401)throw Error('The device session expired or was revoked. Pair this device again.');
       throw Error('Unable to unlock synchronized profiles: incorrect recovery passphrase or damaged backup');
     }
@@ -406,7 +481,7 @@ class SyncClient {
   }
   async selectProfileVault(id){
     this.requireLogin();
-    if(this.autoBusy)throw Error('Wait for the current sync to finish');
+    if(this.autoBusy||this.sweepBusy)throw Error('Wait for the current sync to finish');
     if(id!=='personal'&&!/^[a-f0-9]{32}$/.test(String(id)))
       throw Error('Invalid vault identifier');
     const checkContext=this.captureContext();
@@ -418,12 +493,19 @@ class SyncClient {
     const path=id==='personal'?'/v1/snapshot':'/v1/profile-vaults/'+id+'/snapshot';
     const remote=await this.request('GET',path);
     checkContext();
+    if(this.passphrase)this.vaultStates.set(this.vaultId,this.captureVaultState());
     this.store.activateVault(id);
     this.vaultId=id;this.vaultName=next.name;
     this.revision=remote.revision;this.remoteExists=!!remote.blob;
-    this.passphrase='';this.baseline=null;this.autoEnabled=false;
+    this.passphrase='';this.baseline=null;this.autoEnabled=false;this.autoPaused=false;this.baselineInvalid=false;
     this.autoBusy=false;this.autoState='off';this.autoError='';
-    this.autoConflicts=[];this.lastAutoSync=0;
+    this.autoConflicts=[];this.lastAutoSync=0;this.retryAt=0;this.retryCount=0;
+    const saved=this.vaultStates.get(id);
+    if(saved){this.applyVaultState(saved);this.vaultStates.delete(id);}
+    else{
+      const remembered=this.rememberedUnlocks()[id];
+      if(remembered)try{await this.unlockProfiles(remembered);}catch{this.autoError='Unlock this vault again.';}
+    }
     try{this.saveSession();}catch{this.autoError='Could not remember the selected vault.';}
     return this.status();
   }
@@ -441,7 +523,7 @@ class SyncClient {
     this.requireEncryption();
     if(this.autoBusy)throw Error('Wait until automatic sync finishes.');
     if(!Number.isSafeInteger(revision)||revision<1)throw Error('Invalid snapshot revision');
-    this.autoEnabled=false;this.autoState='off';
+    this.autoEnabled=false;this.autoPaused=true;this.autoState='off';
     const checkContext=this.captureContext();
     const previous=await this.request('GET',this.historyPath+'/'+revision);
     checkContext();
@@ -463,7 +545,7 @@ class SyncClient {
       expected_revision:remote.revision,blob:profileSchema(data)>1?this.encrypt(data):previous.blob});
     checkContext();
     this.applyLocal(data,prepared?this.prepareLocal(data):null);
-    this.baseline=data;this.revision=saved.revision;this.remoteExists=true;
+    this.baseline=data;this.baselineInvalid=false;this.revision=saved.revision;this.remoteExists=true;
     this.autoConflicts=[];this.autoError='';
     this.saveBaseline();
     return {...this.status(),themePreferences:data.ThemePreferences||null};
@@ -564,7 +646,7 @@ class SyncClient {
       expected_revision:this.revision,blob:this.encrypt(payload)});
     checkContext();
     this.revision=response.revision;this.remoteExists=true;
-    this.baseline=payload;this.autoConflicts=[];this.autoError='';
+    this.baseline=payload;this.baselineInvalid=false;this.autoEnabled=!this.autoPaused;this.autoConflicts=[];this.autoError='';
     this.autoState=this.autoEnabled?'idle':'off';
     this.saveBaseline();
     return this.status();
@@ -585,17 +667,18 @@ class SyncClient {
       throw Error('Invalid synced profile data');
     this.applyLocal(data,this.prepareLocal(data));
     this.revision=remote.revision;this.remoteExists=true;
-    this.baseline=data;this.autoConflicts=[];this.autoError='';
+    this.baseline=data;this.baselineInvalid=false;this.autoEnabled=!this.autoPaused;this.autoConflicts=[];this.autoError='';
     this.autoState=this.autoEnabled?'idle':'off';
     this.saveBaseline();
     return {...this.status(),themePreferences:data.ThemePreferences||null};
   }
   setAuto(enabled){
     this.requireEncryption();
-    if(enabled && !this.baseline)
-      throw Error('First download or upload your profiles to establish a safe sync baseline.');
+    if(enabled&&this.baselineInvalid)
+      throw Error('Review the unverified local and remote copies before resuming synchronization.');
     if(this.autoBusy)throw Error('Synchronization is currently running.');
-    this.autoEnabled=enabled===true;
+    this.autoEnabled=enabled===true;this.autoPaused=!this.autoEnabled;
+    this.retryAt=0;this.retryCount=0;
     this.autoState=this.autoEnabled?'idle':'off';
     if(!this.autoEnabled){this.autoError='';this.autoConflicts=[];}
     this.saveBaseline();
@@ -604,10 +687,7 @@ class SyncClient {
   async autoTick(themePreferences=null){
     if(!this.autoEnabled||!this.token)return {...this.status(),changedLocal:false};
     if(this.autoBusy)return {...this.status(),changedLocal:false};
-    if(!this.baseline){
-      this.autoEnabled=false;this.autoState='off';
-      return {...this.status(),changedLocal:false};
-    }
+    if(!this.passphrase)return {...this.status(),changedLocal:false};
     const scope=this.keyScope,token=this.token;
     this.autoBusy=true;this.autoState='checking';
     try{
@@ -615,11 +695,19 @@ class SyncClient {
       const local=this.snapshot(themePreferences),before=this.baseline;
       const remote=await this.request('GET',this.snapshotPath);
       if(this.keyScope!==scope||this.token!==token)return this.status();
-      if(!remote.blob)throw Error('Server snapshot disappeared; automatic synchronization stopped.');
+      if(!Number.isSafeInteger(remote.revision)||remote.revision<0)throw Error('Invalid remote revision.');
+      if(!remote.blob&&(before||remote.revision!==0))throw Error('Server snapshot disappeared; automatic synchronization stopped.');
+      if(before&&this.remoteExists&&Number.isSafeInteger(this.revision)&&remote.revision<this.revision)
+        throw Error('Server snapshot revision went backwards; review before synchronizing.');
       let theirs;
-      try{theirs=this.decrypt(remote.blob);}
+      try{theirs=remote.blob?this.decrypt(remote.blob):emptyProfile();}
       catch{throw Error('Cannot decrypt remote snapshot. Check the encryption passphrase.');}
-      const {merged,conflicts}=mergeProfiles(before,local,theirs);
+      if(!validProfile(theirs))throw Error('Invalid remote snapshot structure.');
+      // Without a common ancestor, consider both copies additions; never infer deletions.
+      // Keep the existing server theme on first contact instead of treating defaults as edits.
+      const base=before||emptyProfile();
+      const initialLocal=before||!remote.blob?local:{...local,ThemePreferences:theirs.ThemePreferences??null};
+      const {merged,conflicts}=mergeProfiles(base,initialLocal,theirs);
       if(conflicts.length){
         this.autoConflicts=conflicts;this.autoState='conflict';
         this.autoError='Concurrent edits need manual resolution; no data was overwritten.';
@@ -629,31 +717,44 @@ class SyncClient {
       // The user may have edited a host while the server request was in flight.
       if(!equal(local,this.snapshot(themePreferences)))
         throw Error('Local profiles changed during sync. Retrying on next check.');
-      const remoteNeedsWrite=!equal(merged,theirs);
+      const remoteNeedsWrite=!remote.blob||!equal(merged,theirs);
       const localNeedsApply=!equal(merged,local);
-      const prepared=localNeedsApply?this.prepareLocal(merged):null;
+      // Validate before writing; prepare again at commit time to keep device-only settings.
+      if(localNeedsApply)this.prepareLocal(merged);
       let revision=remote.revision;
       if(remoteNeedsWrite){
         await this.requireConnectionProtocol(merged);
         if(this.keyScope!==scope||this.token!==token)return this.status();
         if(!equal(local,this.snapshot(themePreferences)))throw Error('Local profiles changed during sync. Retrying.');
-        if(profileSchema(merged)>1)this.store.bindKeySyncScope?.(scope);
+        this.store.bindKeySyncScope?.(scope);
         const saved=await this.request('PUT',this.snapshotPath,{
           expected_revision:remote.revision,blob:this.encrypt(merged)});
         revision=saved.revision;
       }
       if(this.keyScope!==scope||this.token!==token)return this.status();
       let changedLocal=false;
-      if(localNeedsApply && equal(local,this.snapshot(themePreferences))){
-        this.applyLocal(merged,prepared);
+      if(localNeedsApply){
+        const current=this.snapshot(themePreferences);
+        if(!equal(local,current)){
+          // Preserve edits made during the PUT. Rebase them on the acknowledged merge.
+          const rebased=mergeProfiles(local,current,merged);
+          if(rebased.conflicts.length){
+            this.autoConflicts=rebased.conflicts;this.autoState='conflict';
+            this.autoError='Profiles changed during synchronization. Review the conflict; local changes were retained.';
+            this.lastConflictRevision=revision;
+            return {...this.status(),changedLocal:false};
+          }
+          this.applyLocal(rebased.merged,this.prepareLocal(rebased.merged));
+        }else this.applyLocal(merged,this.prepareLocal(merged));
         changedLocal=true;
-      }else if(localNeedsApply){
-        throw Error('Local profiles changed during sync. Reconciliation will retry.');
       }
+      this.store.bindKeySyncScope?.(scope);
+      const established=!before;
       this.baseline=merged;this.revision=revision;this.remoteExists=true;
       this.autoConflicts=[];this.autoError='';this.autoState='idle';
       this.lastAutoSync=Date.now();
-      if(remoteNeedsWrite||localNeedsApply)this.saveBaseline();
+      if(established||remoteNeedsWrite||localNeedsApply)this.saveBaseline();
+      this.retryAt=0;this.retryCount=0;
       return {...this.status(),changedLocal,
         themePreferences:changedLocal?(merged.ThemePreferences||null):null};
     }catch(error){
@@ -664,11 +765,105 @@ class SyncClient {
         return {...this.status(),changedLocal:false};
       }
       this.autoError=error instanceof Error?error.message:String(error);
-      this.autoState='error';
+      this.autoState=error.status===409?'retrying':'error';
+      this.retryCount=Math.min(6,(this.retryCount||0)+1);
+      this.retryAt=Date.now()+(error.status===409?1000:Math.min(60000,2000*2**this.retryCount));
       return {...this.status(),changedLocal:false};
     }finally{if(this.keyScope===scope&&this.token===token)this.autoBusy=false;}
   }
-  async resolveKeepLocal(themePreferences=null){
+  shouldReconcile(remoteRevision,themePreferences){
+    if(!this.autoEnabled||!this.passphrase||Date.now()<(this.retryAt||0))return false;
+    if(!this.baseline||!this.lastAutoSync||!Number.isSafeInteger(remoteRevision)||remoteRevision!==this.revision)return true;
+    try{return !equal(this.snapshot(themePreferences),this.baseline);}
+    catch{return true;}
+  }
+  async autoSweep(themePreferences=null){
+    if(this.manualBusy||this.sweepBusy||this.restoringSession||!this.token)
+      return {...this.status(),changedLocal:false};
+    this.sweepBusy=true;
+    let complete;this.sweepDone=new Promise(resolve=>{complete=resolve;});
+    const token=this.token,endpoint=this.endpoint,user=this.user,epoch=this.restoreEpoch;
+    const sameAccount=()=>this.token===token&&this.endpoint===endpoint&&this.user===user&&this.restoreEpoch===epoch;
+    let active={...this.status(),changedLocal:false};
+    try{
+      const remembered=this.rememberedUnlocks();
+      if(!this.passphrase&&remembered[this.vaultId]&&Date.now()>=(this.retryAt||0)){
+        try{await this.unlockProfiles(remembered[this.vaultId]);}
+        catch{this.retryAt=Date.now()+60000;this.autoError='Remembered vault could not be unlocked; retrying.';}
+      }
+      if(!sameAccount())return this.status();
+      if(Date.now()<(this.metadataRetryAt||0))return active;
+      if(!this.passphrase&&!this.vaultStates.size&&!Object.keys(remembered).length)return active;
+      // Fetch one small revision list instead of downloading/decrypting every snapshot.
+      try{
+        this.authorizedVaults=await this.listProfileVaults();
+        this.vaultListAt=Date.now();this.metadataFailures=0;this.metadataRetryAt=0;
+      }catch(error){
+        if(!sameAccount())return this.status();
+        if(error.status===401||error.status===403){this.logout();this.autoError='Device access has expired or been revoked. Pair this device again.';return this.status();}
+        this.metadataFailures=Math.min(5,(this.metadataFailures||0)+1);
+        this.metadataRetryAt=Date.now()+Math.min(60000,1000*2**this.metadataFailures);
+        if(this.autoEnabled){this.autoState='error';this.autoError='Sync server unavailable; local changes retained.';}
+        return {...this.status(),changedLocal:false};
+      }
+      if(!sameAccount())return this.status();
+      const activeThemes=this.vaultId==='personal'?themePreferences:(this.baseline?.ThemePreferences??null);
+      const activeRemote=this.authorizedVaults.find(v=>v.id===this.vaultId);
+      if(activeRemote&&this.shouldReconcile(activeRemote.revision,activeThemes))
+        active=await this.autoTick(activeThemes);
+      else if(activeRemote&&this.autoEnabled&&this.autoState==='error'&&this.baseline&&Date.now()>=(this.retryAt||0)&&activeRemote.revision===this.revision){
+        this.autoState='idle';this.autoError='';active={...this.status(),changedLocal:false};
+      }
+      if(this.vaultId!=='personal')active.themePreferences=null;
+      if(!sameAccount())return this.status();
+      if(!this.store?.forkVault||this.manualBusy)return active;
+      if(!sameAccount())return this.status();
+      const candidates=(this.authorizedVaults||[]).filter(v=>v.id!==this.vaultId&&
+        (this.vaultStates.get(v.id)?.passphrase||remembered[v.id]));
+      if(!candidates.length)return active;
+      // One inactive vault per sweep, with an independent retry budget.
+      const available=candidates.filter(v=>{
+        const state=this.vaultStates.get(v.id);
+        return !state||Date.now()>=(state.retryAt||0)&&(!state.passphrase||state.autoEnabled);
+      });
+      if(!available.length)return active;
+      const changed=available.filter(v=>!this.vaultStates.get(v.id)?.lastAutoSync||v.revision!==this.vaultStates.get(v.id)?.revision);
+      const pool=changed.length?changed:available;
+      const v=pool[this.sweepCursor++%pool.length];
+      const parked=this.vaultStates.get(v.id);
+      if(parked&&(Date.now()<(parked.retryAt||0)||(parked.passphrase&&!parked.autoEnabled)))return active;
+      let worker;
+      try{worker=new SyncClient(this.store.forkVault(v.id));}
+      catch{return active;}
+      Object.assign(worker,{token,endpoint,user,vaultId:v.id,vaultName:v.name});
+      worker.request=async(...args)=>{
+        if(!sameAccount())throw Error('Sync account changed.');
+        const result=await this.request(...args);
+        if(!sameAccount())throw Error('Sync account changed.');
+        return result;
+      };
+      // The parent owns session revocation and remembered unlocks.
+      worker.logout=()=>{worker.token='';worker.passphrase='';return worker.status();};
+      try{
+        if(parked?.passphrase)worker.applyVaultState(parked);
+        else await worker.unlockProfiles(remembered[v.id]);
+        const themes=v.id==='personal'?themePreferences:(worker.baseline?.ThemePreferences??null);
+        if(sameAccount()&&worker.shouldReconcile(v.revision,themes)){
+          const result=await worker.autoTick(themes);
+          // Global preferences live in Personal even if another vault is selected.
+          if(v.id==='personal'&&result.changedLocal&&result.themePreferences){
+            active.themePreferences=result.themePreferences;
+            active.changedLocal=true;
+          }
+        }
+      }catch{worker.autoState='error';worker.autoError='Vault could not be synchronized.';worker.retryAt=Date.now()+60000;}
+      if(sameAccount())this.vaultStates.set(v.id,worker.captureVaultState());
+      return {...this.status(),changedLocal:active.changedLocal,themePreferences:active.themePreferences};
+    }finally{this.sweepBusy=false;this.sweepDone=null;complete();}
+  }
+  resolveKeepLocal(themePreferences=null){return this.resolveConflict('local',themePreferences);}
+  resolveKeepRemote(themePreferences=null){return this.resolveConflict('remote',themePreferences);}
+  async resolveConflict(preference,themePreferences=null){
     this.requireEncryption();
     if(this.autoState!=='conflict'||!this.autoConflicts.length)
       throw Error('There is no pending synchronization conflict to resolve.');
@@ -681,26 +876,28 @@ class SyncClient {
     if(!remote.blob)throw Error('Server snapshot missing');
     const theirs=this.decrypt(remote.blob);
     const local=this.snapshot(themePreferences);
-    const {merged:payload}=mergeProfiles(this.baseline,local,theirs,'local');
+    const {merged:payload}=mergeProfiles(this.baseline||emptyProfile(),local,theirs,preference);
     preserveSchema(payload,theirs);
     await this.requireConnectionProtocol(payload);
     checkContext();
-    if(profileSchema(payload)>1)this.store.bindKeySyncScope?.(this.keyScope);
+    if(!equal(local,this.snapshot(themePreferences)))throw Error('Local profiles changed. Review conflicts again.');
+    this.store.bindKeySyncScope?.(this.keyScope);
     const changed=!equal(payload,local);
-    const prepared=changed?this.prepareLocal(payload):null;
-    const saved=await this.request('PUT',this.snapshotPath,{
-      expected_revision:remote.revision,blob:this.encrypt(payload)});
+    if(changed)this.prepareLocal(payload);
+    const saved=equal(payload,theirs)?{revision:remote.revision}:
+      await this.request('PUT',this.snapshotPath,{expected_revision:remote.revision,blob:this.encrypt(payload)});
     checkContext();
     if(changed){
       if(!equal(local,this.snapshot(themePreferences)))
         throw Error('Local profiles changed during sync. Reconciliation will retry.');
-      this.applyLocal(payload,prepared);
+      this.applyLocal(payload,this.prepareLocal(payload));
     }
-    this.baseline=payload;this.revision=saved.revision;this.remoteExists=true;
+    this.baseline=payload;this.baselineInvalid=false;this.revision=saved.revision;this.remoteExists=true;
     this.autoConflicts=[];this.autoError='';this.autoState='idle';
+    this.autoEnabled=true;this.autoPaused=false;
     this.lastAutoSync=Date.now();
     this.saveBaseline();
-    return this.status();
+    return {...this.status(),changedLocal:changed,themePreferences:changed?(payload.ThemePreferences||null):null};
   }
 }
 module.exports={SyncClient};

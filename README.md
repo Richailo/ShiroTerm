@@ -96,11 +96,29 @@ never blocks the application. **No server is preconfigured**. Deploy the include
 Docker Compose with automatic HTTPS. Cloud-only Vaultwarden credentials require
 that server to be reachable.
 
-The independent passphrase used to decrypt synchronized profile backups is kept
-only in memory and must be entered again when unlocking those backups. It is
-separate from remembered account login. Host metadata and snapshots can sync;
-Local SSH passwords and file paths stay on the device. Keys explicitly enabled
-for synchronization travel inside the encrypted vault snapshot.
+The recovery passphrase is separate from the remembered account login.
+Unlock each vault once to start automatic synchronization. By default the
+passphrase stays in memory; optionally select **Remember unlock in system secure
+storage** on a trusted device. This uses Electron safeStorage and refuses its
+Linux plaintext fallback. Signing out clears remembered unlocks.
+
+ShiroTerm checks small revision metadata about every two seconds while open,
+wakes after a 250 ms debounce on committed local edits, and rotates through
+other unlocked vaults independently. Unchanged snapshots are not downloaded
+or uploaded. First synchronization
+uses a conservative merge of both copies without inferring deletions.
+Subsequent checks use the encrypted common baseline, server revision checks
+and three-way reconciliation. Concurrent writes return HTTP 409 and retry
+against the new revision. Conflicting edits to the same record or delete-versus-
+edit require an explicit choice; unrelated changes are preserved. Temporary
+network errors back off and are retried. A damaged local baseline or missing
+established server snapshot stops automatic writes until reviewed.
+The Server web console lists encrypted vault revisions, device labels and dates.
+Restore copies a previous encrypted revision into a new revision using CAS;
+older encryption formats must be restored from an unlocked desktop. The server
+cannot display plaintext differences. Global theme preferences synchronize through Personal only. Local SSH passwords
+and file paths stay on the device; keys explicitly enabled for synchronization
+travel inside the encrypted vault snapshot.
 
 HTTPS certificates are verified with public and operating-system trust roots.
 For a private or self-signed server, choose **Certyfikat HTTPS** in **Sync Server**,
@@ -208,8 +226,8 @@ retention removes them. Removing a Keychain entry does not remove a copy
 of its public key already installed on a server.
 
 When a second device is authorized, select the same private vault and
-unlock it with the same recovery passphrase. Download the snapshot first,
-then enable automatic sync on both devices. ShiroTerm merges independent
+unlock it with the same recovery passphrase. Synchronization starts automatically
+unless it was explicitly paused. ShiroTerm merges independent
 changes by UUID, including offline edits and deletions. Conflicting edits
 require explicit resolution. Use the existing encrypted version history to
 recover older data. Device revocation blocks subsequent server access.

@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2,ExternalLink} from 'lucide-react';
 import type {Credential,Host,Session,SshKey,VaultServerItem,VaultServerStatus} from '../types';
 import SshKeys from './SshKeys';
@@ -8,6 +8,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
 }){
   const [tab,setTab]=useState<'credentials'|'ssh'>('credentials');
   const [selected,setSelected]=useState<Credential|null>(null);
+  const baseRecord=useRef<Credential|null>(null);
   const [editingExisting,setEditingExisting]=useState(false);
   const [password,setPassword]=useState('');
   const [clearPassword,setClearPassword]=useState(false);
@@ -24,14 +25,17 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       setPassword('');setVaultPassword('');
     }
   },[items,editingExisting,selected]);
-  const refreshVault=async()=>{
-    setVaultBusy(true);
+  const refreshInFlight=useRef(false);
+  const refreshVault=async(silent=false)=>{
+    if(refreshInFlight.current)return;
+    refreshInFlight.current=true;
+    if(!silent)setVaultBusy(true);
     try{
       const status=await window.shiro.vaultStatus();
       setVaultStatus(status);
       setVaultItems(status.connected?(await window.shiro.vaultItems()).items:[]);
-    }catch(error){setError(explain(error));}
-    finally{setVaultBusy(false);}
+    }catch(error){if(!silent)setError(explain(error));}
+    finally{refreshInFlight.current=false;if(!silent)setVaultBusy(false);}
   };
   useEffect(()=>{
     void refreshVault();
@@ -39,16 +43,17 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     void window.shiro.syncReady().then(state=>{
       if(state.connected)void refreshVault();
     }).catch(()=>{});
-    return unlisten;
+    const timer=window.setInterval(()=>void refreshVault(true),15000);
+    return()=>{unlisten();window.clearInterval(timer);};
   },[]);
   const open=(credential:Credential)=>{
     setEditingExisting(true);
-    setSelected({...credential});setPassword('');setClearPassword(false);
+    baseRecord.current={...credential};setSelected({...credential});setPassword('');setClearPassword(false);
     setVaultPassword('');setError('');setMessage('');
   };
   const create=()=>{
     setEditingExisting(false);
-    setSelected({Id:crypto.randomUUID(),Name:'',User:'',Notes:'',
+    baseRecord.current=null;setSelected({Id:crypto.randomUUID(),Name:'',User:'',Notes:'',
       VaultItemId:'',HasStoredPassword:false});
     setPassword('');setVaultPassword('');setClearPassword(false);
     setError('');setMessage('');
@@ -63,9 +68,10 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     setBusy(true);setError('');setMessage('');
     try{
       const value=await window.shiro.saveCredential({
-        ...selected,Name:selected.Name.trim(),User:selected.User.trim()});
+        ...selected,Name:selected.Name.trim(),User:selected.User.trim()},baseRecord.current);
       if(password||clearPassword)
         await window.shiro.saveCredentialPassword(value.Id,clearPassword?'':password);
+      baseRecord.current=value;
       await onChange();
       setSelected({...value,HasStoredPassword:clearPassword?false:
         !!password||value.HasStoredPassword});
@@ -78,7 +84,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     if(!selected||!confirm('Usunąć to poświadczenie i odłączyć je od hostów?'))return;
     setBusy(true);setError('');setMessage('');
     try{
-      await window.shiro.removeCredential(selected.Id);
+      await window.shiro.removeCredential(selected.Id,baseRecord.current);
       await onChange();
       setSelected(null);setEditingExisting(false);setPassword('');
       setMessage('Poświadczenie usunięte.');
@@ -104,8 +110,8 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       const result=linked?await window.shiro.vaultUpdateItem({
         ...body,itemId:linked.id,expectedRevision:linked.revisionDate}):
         await window.shiro.vaultCreateItem(body);
-      const saved=await window.shiro.saveCredential({...selected,VaultItemId:result.id});
-      await onChange();setSelected(saved);setVaultPassword('');
+      const saved=await window.shiro.saveCredential({...selected,VaultItemId:result.id},baseRecord.current);
+      baseRecord.current=saved;await onChange();setSelected(saved);setVaultPassword('');
       setVaultItems((await window.shiro.vaultItems()).items);
       setMessage('Hasło zapisane w Vaultwarden na serwerze.');
     }catch(error){setError(explain(error));}

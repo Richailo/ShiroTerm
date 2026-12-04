@@ -58,20 +58,27 @@ excludes configuration, secrets, databases, test fixtures and desktop assets.
 1. Open **Sync Server** in the desktop app and enter your server's HTTPS origin.
 2. Start browser sign-in. Sign in to the console if needed and compare the code.
 3. Select **Approve device**, then return to ShiroTerm.
-4. Open **Vaults**, enter a separate recovery passphrase and explicitly upload or
-   download profiles before enabling automatic synchronization.
+4. Open **Vaults** and unlock each vault with its separate recovery passphrase.
+   Current desktops automatically reconcile local and remote profiles, with
+   optional OS-protected remembered unlocks on trusted devices. Older clients
+   may still require manual initialization.
 
 The desktop remembers the device token using the OS credential store and
 reconnects in the background on subsequent launches. Server outages do not block
 local desktop use. Device authorization expires after 30 days by default, or
-immediately when revoked. The recovery passphrase is kept only on the desktop
-and is not remembered across desktop restarts.
+immediately when revoked. The recovery passphrase stays on the desktop. Current clients optionally retain
+it in the OS-protected credential store, with explicit opt-in.
 
 The server stores opaque AES-256-GCM envelopes. Desktop clients can include
 explicitly selected SSH keys and opt-in key passphrases in a private vault.
 The desktop encrypts the complete snapshot before upload. Uploads use
 optimistic revision checks and the server retains up to 100 versions per vault
-by default. Local key paths, local-only keys, and SSH account passwords stay
+by default. The web console automatically displays the revision timeline, date,
+source device label and restoration events. Restoring a historical envelope
+creates a new version with a compare-and-swap check, preserving subsequent
+history subject to the configured retention limit. The server never decrypts
+profile contents; older envelope schemas must be restored on an unlocked desktop.
+Pending offline edits still participate in three-way reconciliation. Local key paths, local-only keys, and SSH account passwords stay
 on the desktop.
 
 Before enabling SSH key sync, update the Node server to 0.2.0 and each desktop

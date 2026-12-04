@@ -1,3 +1,13 @@
+ShiroTerm 0.4.1 – Automatic encrypted vault synchronization
+
+- Automatic two-way synchronization after unlocking each vault. No manual upload/download required.
+- Committed changes trigger a debounced sync; remote revision metadata is checked approximately every two seconds.
+- Other unlocked vaults synchronize independently. Optional remembered unlock uses OS-protected storage only.
+- Revision checks and three-way merge preserve concurrent independent edits; conflicting changes require an explicit choice.
+- Offline changes are retained; stale editor saves are rejected.
+- Sync Server 0.3.1 adds web-based encrypted revision history and restore.
+- Local passwords, hardware ports and executable paths remain device-local; SSH key and passphrase sync remain opt-in.
+
 ShiroTerm 0.4.0 adds native Serial Console and external MikroTik WinBox integration.
 
 - Use discovered serial ports, model-specific presets, custom framing, BREAK,

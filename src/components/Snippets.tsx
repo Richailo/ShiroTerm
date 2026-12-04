@@ -1,26 +1,27 @@
-import {useState} from 'react';
+import {useRef,useState} from 'react';
 import {Check,Clipboard,FileCode2,Plus,Save,Trash2} from 'lucide-react';
 import type {Snippet} from '../types';
 export default function Snippets({items,onChange}:{
   items:Snippet[];onChange:(items:Snippet[])=>void
 }){
   const [current,setCurrent]=useState<Snippet|null>(null);
+  const baseRecord=useRef<Snippet|null>(null);
   const [error,setError]=useState('');
   const [copied,setCopied]=useState('');
-  const select=(s:Snippet)=>{setCurrent({...s});setError('');};
-  const add=()=>select({Id:crypto.randomUUID(),Name:'',Command:''});
+  const select=(s:Snippet)=>{baseRecord.current={...s};setCurrent({...s});setError('');};
+  const add=()=>{baseRecord.current=null;setCurrent({Id:crypto.randomUUID(),Name:'',Command:''});setError('');};
   const save=async()=>{
     if(!current)return;
     setError('');
     try{
-      const result=await window.shiro.saveSnippet(current);
+      const result=await window.shiro.saveSnippet(current,baseRecord.current);
       onChange([...items.filter(s=>s.Id!==result.Id),result]);
-      setCurrent(result);
+      baseRecord.current=result;setCurrent(result);
     }catch(e){setError(String(e));}
   };
   const remove=async()=>{
     if(!current||!confirm('Delete this snippet?'))return;
-    try{await window.shiro.removeSnippet(current.Id);
+    try{await window.shiro.removeSnippet(current.Id,baseRecord.current);
       onChange(items.filter(x=>x.Id!==current.Id));setCurrent(null);}
     catch(e){setError(String(e));}
   };

@@ -36,7 +36,7 @@ export interface VaultWriteResult {id:string;name:string;revisionDate:string}
 export interface ProfileVault {id:string;name:string;kind:'personal'|'private';revision:number;updated:number;created:number}
 export interface SyncVersion {revision:number;updated:number}
 export interface SyncConflict {section:string;id:string;name:string}
-export interface SyncStatus {connected:boolean;remembered?:boolean;expiresAt?:number;reconnectAvailable?:boolean;vaultId:string;vaultName:string;encryptionReady:boolean;pairingCode:string;pairingExpiresIn:number;user:string;url:string;revision:number|null;remoteExists:boolean;vaultwarden:string;autoEnabled:boolean;autoReady:boolean;autoState:string;autoError:string;autoConflicts:SyncConflict[];lastAutoSync:number;changedLocal?:boolean;themePreferences?:import('./terminal-themes').TerminalThemePreferences|null}
+export interface SyncStatus {canRememberUnlock?:boolean;vaultSyncStates?:Record<string,{autoEnabled:boolean;autoState:string;lastAutoSync:number;conflictCount:number}>;connected:boolean;remembered?:boolean;expiresAt?:number;reconnectAvailable?:boolean;vaultId:string;vaultName:string;encryptionReady:boolean;pairingCode:string;pairingExpiresIn:number;user:string;url:string;revision:number|null;remoteExists:boolean;vaultwarden:string;autoEnabled:boolean;autoReady:boolean;autoState:string;autoError:string;autoConflicts:SyncConflict[];lastAutoSync:number;changedLocal?:boolean;themePreferences?:import('./terminal-themes').TerminalThemePreferences|null}
 export interface RemoteFile {name:string;directory:boolean;size:number;mtime:number}
 export interface CommanderLocalListing {folder:string;entries:RemoteFile[]}
 export interface CommanderProgress {sessionId:string;taskId:string;name:string;bytes:number;total:number;percent:number}
@@ -67,8 +67,8 @@ export interface ShiroBridge {
   saveConnectionSettings(value:ConnectionSettings):Promise<ConnectionSettings>;
   serialPorts():Promise<SerialPort[]>;
   serialPresets():Promise<SerialPreset[]>;
-  saveSerialPreset(value:SerialPreset):Promise<SerialPreset>;
-  removeSerialPreset(id:string):Promise<SerialPreset[]>;
+  saveSerialPreset(value:SerialPreset,expected?:SerialPreset|null):Promise<SerialPreset>;
+  removeSerialPreset(id:string,expected?:SerialPreset|null):Promise<SerialPreset[]>;
   connectSerial(args:{id:string;sessionId:string}):Promise<{sessionId:string}>;
   serialBreak(id:string):Promise<unknown>;
   serialRecord(id:string,enabled:boolean):Promise<boolean>;
@@ -88,9 +88,9 @@ export interface ShiroBridge {
   onUpdateStatus(listener:(status:UpdateStatus)=>void):()=>void;
   generateSshKey(input:SshKeyInput & {algorithm:string}):Promise<SshKey>;
   importSshKey(input:SshKeyInput):Promise<SshKey|null>;
-  editSshKey(id:string,input:SshKeyInput):Promise<SshKey>;
-  removeSshKey(id:string):Promise<boolean>;
-  assignSshKey(id:string,hosts:string[]):Promise<boolean>;
+  editSshKey(id:string,input:SshKeyInput,expected?:SshKey):Promise<SshKey>;
+  removeSshKey(id:string,expected?:SshKey):Promise<boolean>;
+  assignSshKey(id:string,hosts:string[],expected?:string[]):Promise<boolean>;
   copySshKey(id:string):Promise<boolean>;
   exportSshKey(id:string,privateKey:boolean):Promise<boolean>;
   installSshKey(id:string,sessionId:string):Promise<boolean>;
@@ -99,7 +99,7 @@ export interface ShiroBridge {
   syncPairPoll():Promise<{status:'idle'|'pending'|'approved'|'expired'} & Partial<SyncStatus>>;
   syncPairCancel():Promise<SyncStatus>;
   syncOpenConsole():Promise<void>;
-  syncUnlockProfiles(passphrase:string):Promise<SyncStatus>;
+  syncUnlockProfiles(passphrase:string,remember?:boolean):Promise<SyncStatus>;
   syncStatus():Promise<SyncStatus>;
   syncCertificateInfo(input:{url:string}):Promise<ServerCertificate|null>;
   syncCertificateImport(input:{url:string}):Promise<ServerCertificate|null>;
@@ -115,6 +115,7 @@ export interface ShiroBridge {
   syncDownload():Promise<SyncStatus>;
   syncAutoSet(enabled:boolean):Promise<SyncStatus>;
   syncAutoTick(themes:import('./terminal-themes').TerminalThemePreferences):Promise<SyncStatus>;
+  syncResolveRemote(themes:import('./terminal-themes').TerminalThemePreferences):Promise<SyncStatus>;
   syncResolveLocal(themes:import('./terminal-themes').TerminalThemePreferences):Promise<SyncStatus>;
   syncHistory():Promise<SyncVersion[]>;
   syncRestoreVersion(revision:number):Promise<SyncStatus>;
@@ -124,19 +125,19 @@ export interface ShiroBridge {
   vaultDisconnect():Promise<VaultServerStatus>;
   vaultCreateItem(input:{name:string;username:string;password:string}):Promise<VaultWriteResult>;
   vaultUpdateItem(input:{itemId:string;name:string;username:string;password:string;expectedRevision:string}):Promise<VaultWriteResult>;
-  saveHost(host:Host):Promise<Host>;
-  saveCredential(item:Credential):Promise<Credential>;
-  removeCredential(id:string):Promise<boolean>;
+  saveHost(host:Host,expected?:Host|null):Promise<Host>;
+  saveCredential(item:Credential,expected?:Credential|null):Promise<Credential>;
+  removeCredential(id:string,expected?:Credential|null):Promise<boolean>;
   saveCredentialPassword(id:string,password:string):Promise<boolean>;
-  saveSnippet(item:Snippet):Promise<Snippet>;
-  removeSnippet(id:string):Promise<void>;
+  saveSnippet(item:Snippet,expected?:Snippet|null):Promise<Snippet>;
+  removeSnippet(id:string,expected?:Snippet|null):Promise<void>;
   listActivity():Promise<ActivityRecord[]>;
   clearActivity():Promise<boolean>;
   listKnownHosts():Promise<KnownHost[]>;
   removeKnownHost(id:string):Promise<void>;
   copyText(text:string):Promise<boolean>;
   readClipboard():Promise<string>;
-  removeHost(id:string):Promise<boolean>;
+  removeHost(id:string,expected?:Host|null):Promise<boolean>;
   savePassword(id:string,pw:string):Promise<boolean>;
   selectKey():Promise<string>;
   connect(args:{id:string;password?:string;keyPassphrase?:string;jumpPassphrase?:string;cols?:number;rows?:number;sessionId?:string}):Promise<{sessionId:string}>;

@@ -4,6 +4,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {secureStorageAvailable}=require('./secure-storage.cjs');
 const sshKeys=require('./ssh-keys.cjs');
+const {equal}=require('./sync-merge.cjs');
+function assertUnchanged(current,expected,normalize=x=>x){
+  if(expected===undefined)return;
+  if(expected===null?!current:!!current&&equal(normalize(current),normalize(expected)))return;
+  throw Error('This record changed on another device. Reopen it before saving or deleting. Your draft was not saved.');
+}
 const {connectionFields,BUILTIN_PRESETS,normalizeConnectionSettings,normalizePreset}=require('./connection-profiles.cjs');
 
 const isValidPort = value => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 65535;
@@ -126,6 +132,13 @@ class Store {
     this.config=next;
     this.activeVaultId=id;
     return this.list();
+  }
+  forkVault(id) {
+    if(id===this.activeVaultId)throw Error('Use the active store for the selected vault.');
+    const fork=Object.create(Store.prototype);
+    Object.assign(fork,this);
+    fork.activateVault(id);
+    return fork;
   }
   list() {
     const result=JSON.parse(JSON.stringify(this.config));
@@ -264,28 +277,32 @@ class Store {
     for(const row of this.config.ConnectionPresets||[])entries.set(row.Id,row);
     return [...entries.values()];
   }
-  saveConnectionPreset(value){
+  saveConnectionPreset(value,expected){
     const preset=normalizePreset(value);
+    assertUnchanged(this.connectionPresets().find(row=>row.Id===preset.Id),expected,normalizePreset);
     const rows=(this.config.ConnectionPresets||[]).filter(row=>row.Id!==preset.Id);
     if(rows.length>=300)throw Error('The vault contains the maximum number of serial presets.');
     this.commitConfig({...this.config,ConnectionPresets:[...rows,preset]});
     return preset;
   }
-  removeConnectionPreset(id){
+  removeConnectionPreset(id,expected){
+    assertUnchanged(this.connectionPresets().find(row=>row.Id===id),expected,normalizePreset);
     const rows=this.config.ConnectionPresets||[];
     if(rows.some(row=>row.Id===id))
       this.commitConfig({...this.config,ConnectionPresets:rows.filter(row=>row.Id!==id)});
     return this.connectionPresets();
   }
-  saveCredential(raw) {
+  saveCredential(raw,expected) {
     const item=normalizeCredential(raw);
     const index=this.config.Credentials.findIndex(c=>c.Id===item.Id);
+    assertUnchanged(this.config.Credentials[index],expected,normalizeCredential);
     if(index>=0)this.config.Credentials[index]=item;
     else this.config.Credentials.push(item);
     atomicWrite(this.configFile,this.config);
     return {...item,HasStoredPassword:!!this.secrets['credential:'+item.Id]};
   }
-  removeCredential(id) {
+  removeCredential(id,expected) {
+    assertUnchanged(this.config.Credentials.find(c=>c.Id===id),expected,normalizeCredential);
     if(typeof id!=='string'||!id||id.length>100)throw new Error('Invalid credential ID');
     this.config.Credentials=this.config.Credentials.filter(c=>c.Id!==id);
     for(const host of this.config.Sessions) {
@@ -307,9 +324,10 @@ class Store {
       return this.readPassword('credential:'+host.CredentialId);
     return '';
   }
-  saveHost(raw) {
+  saveHost(raw,expected) {
     const item=normalizeHost(raw);
     const i=this.config.Sessions.findIndex(x=>x.Id===item.Id);
+    assertUnchanged(this.config.Sessions[i],expected,normalizeHost);
     if(item.KeyId&&!['SSH','SFTP'].includes(item.Protocol))delete item.KeyId;
     if(item.KeyId&&this.config.Sessions[i]?.KeyId!==item.KeyId)this.sshKey(item.KeyId);
     const Sessions=[...this.config.Sessions];
@@ -328,12 +346,13 @@ class Store {
     atomicWrite(this.configFile,this.config);
     return host;
   }
-  removeHost(id) {
+  removeHost(id,expected) {
+    assertUnchanged(this.config.Sessions.find(h=>h.Id===id),expected,normalizeHost);
     this.config.Sessions=this.config.Sessions.filter(h=>h.Id!==id);
     atomicWrite(this.configFile,this.config);
     delete this.secrets[id]; atomicWrite(this.secretFile,this.secrets);
   }
-  saveSnippet(raw) {
+  saveSnippet(raw,expected) {
     if(!raw||typeof raw!=='object')throw new Error('Invalid snippet');
     const item={
       Id:text(raw.Id||crypto.randomUUID(),100),
@@ -342,12 +361,14 @@ class Store {
     };
     if(!item.Command.trim())throw new Error('Snippet command cannot be empty');
     const i=this.config.Macros.findIndex(x=>x.Id===item.Id);
+    assertUnchanged(this.config.Macros[i],expected);
     if(i>=0)this.config.Macros[i]=item;
     else this.config.Macros.push(item);
     atomicWrite(this.configFile,this.config);
     return item;
   }
-  removeSnippet(id) {
+  removeSnippet(id,expected) {
+    assertUnchanged(this.config.Macros.find(x=>x.Id===id),expected);
     this.config.Macros=this.config.Macros.filter(x=>x.Id!==id);
     atomicWrite(this.configFile,this.config);
   }

@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {FolderOpen,Plus,RefreshCcw,Save,Settings2,X} from 'lucide-react';
 import type {ConnectionSettings as Settings,SerialPreset,WinBoxInfo} from '../types';
 import {SerialFields} from './SerialFields';
@@ -8,6 +8,7 @@ export default function ConnectionSettings({onClose,onChange}:{onClose:()=>void;
   const [settings,setSettings]=useState<Settings|null>(null);
   const [presets,setPresets]=useState<SerialPreset[]>([]);
   const [preset,setPreset]=useState<SerialPreset|null>(null);
+  const basePreset=useRef<SerialPreset|null>(null);
   const [info,setInfo]=useState<WinBoxInfo|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -39,15 +40,16 @@ export default function ConnectionSettings({onClose,onChange}:{onClose:()=>void;
         <SerialFields options={settings.Serial} onChange={Serial=>update({Serial})}/>
         <details className="keychain-advanced"><summary>Device Profiles</summary>
           <div className="keychain-advanced-content">
-            <label className="field">Preset<select value={preset?.Id||''} onChange={e=>
-              setPreset(presets.find(row=>row.Id===e.target.value)||null)}>
+            <label className="field">Preset<select value={preset?.Id||''} onChange={e=>{
+              basePreset.current=presets.find(row=>row.Id===e.target.value)||null;
+              setPreset(basePreset.current);}}>
               <option value="">Select a preset</option>
               {preset&&!presets.some(row=>row.Id===preset.Id)&&<option value={preset.Id}>New preset</option>}
               {presets.map(row=><option key={row.Id} value={row.Id}>{row.Name}</option>)}
             </select></label>
-            <button className="secondary-button" type="button" onClick={()=>setPreset({
+            <button className="secondary-button" type="button" onClick={()=>{basePreset.current=null;setPreset({
               Id:crypto.randomUUID(),Name:'',Note:'',Serial:{...settings.Serial}
-            })}><Plus size={14}/> New preset</button>
+            });}}><Plus size={14}/> New preset</button>
             {preset&&<>
               <label className="field">Preset name<input value={preset.Name} maxLength={128}
                 onChange={e=>setPreset({...preset,Name:e.target.value})}/></label>
@@ -56,12 +58,12 @@ export default function ConnectionSettings({onClose,onChange}:{onClose:()=>void;
               <SerialFields options={preset.Serial} onChange={Serial=>setPreset({...preset,Serial})}/>
               <div className="ssh-key-buttons">
                 <button className="primary-button" disabled={busy||!preset.Name.trim()} onClick={()=>void run(async()=>{
-                  const saved=await window.shiro.saveSerialPreset(preset);
-                  setPreset(saved);setPresets(await window.shiro.serialPresets());await onChange();
+                  const saved=await window.shiro.saveSerialPreset(preset,basePreset.current);
+                  basePreset.current=saved;setPreset(saved);setPresets(await window.shiro.serialPresets());await onChange();
                   setStatus('Preset saved in this vault.');
                 })}><Save size={14}/> Save preset</button>
                 <button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{
-                  setPresets(await window.shiro.removeSerialPreset(preset.Id));setPreset(null);await onChange();
+                  setPresets(await window.shiro.removeSerialPreset(preset.Id,basePreset.current));setPreset(null);await onChange();
                 })}>Reset or remove</button>
               </div>
             </>}

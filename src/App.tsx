@@ -91,6 +91,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
   const [newRecord]=useState(!hosts.some(row=>row.Id===host.Id));
+  const baseRecord=useRef<Host|null>(newRecord?null:{...host});
   const [defaults,setDefaults]=useState<LocalConnectionSettings|null>(null);
   useEffect(()=>{
     void window.shiro.connectionSettings?.().then(setDefaults).catch(()=>{});
@@ -111,7 +112,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
     }
     setSaving(true);setError('');
     try{
-      const updated=await window.shiro.saveHost({...draft,Name:draft.Name.trim()||draft.Host.trim()});
+      const updated=await window.shiro.saveHost({...draft,Name:draft.Name.trim()||draft.Host.trim()},baseRecord.current);
       if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password)
         await window.shiro.savePassword(updated.Id,password);
       const withSecret={...updated,
@@ -119,6 +120,8 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
           (['SSH','SFTP'].includes(draft.Protocol)&&remember&&password))};
       const connectValues=[password,keyPassphrase,jumpPassphrase] as const;
       setPassword('');setKeyPassphrase('');setJumpPassphrase('');
+      baseRecord.current=withSecret;
+      setDraft(withSecret);
       onSaved(withSecret);
       if(connect)onConnect(withSecret,...connectValues);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
@@ -126,7 +129,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
   };
   const remove=async()=>{
     if(!confirm('Delete this host? The original WinForms profile will not be modified.'))return;
-    try{await window.shiro.removeHost(draft.Id);onDeleted(draft.Id);}
+    try{await window.shiro.removeHost(draft.Id,baseRecord.current);onDeleted(draft.Id);}
     catch(e){setError(String(e));}
   };
   return <div className="inspector-content">
@@ -414,6 +417,7 @@ export default function App(){
     }).catch(()=>{});
     return()=>{active=false;unsubscribe();};
   },[refreshProfiles]);
+  const syncWake=useRef<()=>void>(()=>{});
   useEffect(()=>{
     let active=true,running=false,lastConflict='';
     const tick=async()=>{
@@ -437,9 +441,18 @@ export default function App(){
       }catch(error){if(active)setNotice('Auto-sync: '+String(error));}
       finally{running=false;}
     };
-    const timer=window.setInterval(()=>void tick(),45000);
-    return ()=>{active=false;window.clearInterval(timer);};
+    void tick();
+    syncWake.current=()=>void tick();
+    const timer=window.setInterval(()=>void tick(),2000);
+    const online=()=>void tick();
+    window.addEventListener('online',online);
+    return ()=>{active=false;syncWake.current=()=>{};window.clearInterval(timer);window.removeEventListener('online',online);};
   },[refreshProfiles]);
+  useEffect(()=>{
+    // Coalesce a burst of committed edits, without waiting for the next poll.
+    const timer=window.setTimeout(()=>syncWake.current(),250);
+    return()=>window.clearTimeout(timer);
+  },[profiles,themePrefs]);
   useEffect(()=>{
     window.shiro.profiles().then(setProfiles).catch(err=>setNotice(String(err))).finally(()=>setBooting(false));
     return window.shiro.onSshEvent(e=>{
@@ -498,7 +511,7 @@ export default function App(){
   const toggleFavorite=async(host:Host)=>{
     setHostMenu(null);
     try{
-      const result=await window.shiro.saveHost({...host,Favorite:!host.Favorite});
+      const result=await window.shiro.saveHost({...host,Favorite:!host.Favorite},host);
       setProfiles(old=>({...old,Sessions:old.Sessions.map(h=>h.Id===result.Id?{...result,
         HasStoredPassword:host.HasStoredPassword}:h)}));
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
@@ -506,7 +519,7 @@ export default function App(){
   const deleteFromMenu=async(host:Host)=>{
     setHostMenu(null);
     if(!window.confirm('Delete '+(host.Name||host.Host)+'? This does not touch the legacy WinForms profile.'))return;
-    try{await window.shiro.removeHost(host.Id);onDeleted(host.Id);}
+    try{await window.shiro.removeHost(host.Id,host);onDeleted(host.Id);}
     catch(error){setNotice(error instanceof Error?error.message:String(error));}
   };
   const needsPassword=(host:Host)=>{
@@ -599,7 +612,7 @@ export default function App(){
     if(values.username!==host.User||values.keyFile!==host.KeyFile||values.keyId!==(host.KeyId||'')){
       host={...await window.shiro.saveHost({
         ...host,User:values.username,KeyFile:values.keyFile,KeyId:values.keyId
-      }),HasStoredPassword:host.HasStoredPassword};
+      },host),HasStoredPassword:host.HasStoredPassword};
     }
     if(values.remember&&values.password){
       await window.shiro.savePassword(host.Id,values.password);

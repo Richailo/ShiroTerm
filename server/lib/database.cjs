@@ -49,6 +49,12 @@ class Database {
         vault TEXT NOT NULL REFERENCES vaults(id) ON DELETE CASCADE,
         revision INTEGER NOT NULL, blob TEXT NOT NULL, updated INTEGER NOT NULL,
         PRIMARY KEY(vault,revision));
+      CREATE TABLE IF NOT EXISTS snapshot_events (
+        vault TEXT NOT NULL, revision INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('sync','restore')),
+        actor TEXT NOT NULL, source_revision INTEGER,
+        PRIMARY KEY(vault,revision),
+        FOREIGN KEY(vault,revision) REFERENCES snapshots(vault,revision) ON DELETE CASCADE);
       PRAGMA user_version=1;`);
   }
   get(sql,...args){return this.db.prepare(sql).get(...args);}
@@ -80,7 +86,7 @@ class Database {
     const row=this.get('SELECT revision,blob,updated FROM snapshots WHERE vault=? ORDER BY revision DESC LIMIT 1',vault.id);
     return row?{...row,blob:JSON.parse(row.blob)}:{revision:0,blob:null,updated:0};
   }
-  saveSnapshot(username,id,input){
+  saveSnapshot(username,id,input,event={}){
     if(!Number.isSafeInteger(input?.expected_revision)||input.expected_revision<0)
       fail(400,'expected_revision must be a nonnegative integer');
     const blob=envelope(input.blob);
@@ -91,14 +97,32 @@ class Database {
         fail(409,'Upgrade ShiroTerm before replacing this encrypted vault');
       const revision=current.revision+1,updated=this.now();
       this.run('INSERT INTO snapshots(vault,revision,blob,updated) VALUES(?,?,?,?)',vault.id,revision,blob,updated);
+      this.run('INSERT INTO snapshot_events(vault,revision,kind,actor,source_revision) VALUES(?,?,?,?,?)',
+        vault.id,revision,event.kind==='restore'?'restore':'sync',
+        String(event.actor||'Device').slice(0,128),event.kind==='restore'?event.sourceRevision:null);
       this.run('DELETE FROM snapshots WHERE vault=? AND revision<=?',vault.id,revision-this.historyLimit);
       return {revision,updated};
     });
   }
+  restoreSnapshot(username,id,input,actor='Web console'){
+    if(!Number.isSafeInteger(input?.revision)||input.revision<1||
+       !Number.isSafeInteger(input?.expected_revision)||input.expected_revision<1)
+      fail(400,'A historical revision and the current expected revision are required');
+    if(input.revision===input.expected_revision)fail(400,'Choose an earlier version');
+    const current=this.snapshot(username,id);
+    if(current.revision!==input.expected_revision)fail(409,'Vault changed. Refresh its history before restoring.');
+    const historical=this.history(username,id,input.revision);
+    if(snapshotSchema(historical.blob)<snapshotSchema(current.blob))
+      fail(409,'This older encryption format must be restored in the unlocked desktop app');
+    return this.saveSnapshot(username,id,{expected_revision:input.expected_revision,blob:historical.blob},
+      {kind:'restore',actor,sourceRevision:historical.revision});
+  }
   history(username,id,revision){
     const vault=this.vault(username,id);
     if(revision===undefined)return {versions:this.all(
-      'SELECT revision,updated FROM snapshots WHERE vault=? ORDER BY revision DESC LIMIT ?',vault.id,this.historyLimit)};
+      `SELECT s.revision,s.updated,COALESCE(e.kind,'sync') AS kind,COALESCE(e.actor,'Unknown device') AS actor,e.source_revision
+       FROM snapshots s LEFT JOIN snapshot_events e ON s.vault=e.vault AND s.revision=e.revision
+       WHERE s.vault=? ORDER BY s.revision DESC LIMIT ?`,vault.id,this.historyLimit)};
     if(!Number.isSafeInteger(revision)||revision<1)fail(400,'Invalid snapshot revision');
     const row=this.get('SELECT revision,updated,blob FROM snapshots WHERE vault=? AND revision=?',vault.id,revision);
     if(!row)fail(404,'Snapshot version not found');

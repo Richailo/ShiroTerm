@@ -49,8 +49,9 @@ test('real desktop client pairs over verified HTTPS, remembers login, merges cha
     }
     const firstStore=store('first'),first=new SyncClient(firstStore);
     await pair(first);assert.equal(first.status().remembered,true);
-    first.passphrase='fixture-independent-recovery-passphrase';
-    await first.upload();assert.equal(first.revision,1);
+    await first.unlockProfiles('fixture-independent-recovery-passphrase');
+    assert.equal(first.status().autoEnabled,true);
+    await first.autoSweep();assert.equal(first.revision,1);
     const remote=f.service.db.snapshot('admin','personal');
     assert.ok(!JSON.stringify(remote.blob).includes('Web server'));
     assert.equal(first.snapshot().Sessions[0].KeyFile,undefined);
@@ -59,25 +60,35 @@ test('real desktop client pairs over verified HTTPS, remembers login, merges cha
     assert.equal(resumed.status().connected,true);assert.equal(resumed.passphrase,'');
     assert.equal(resumed.status().revision,1);
     const secondStore=store('second'),second=new SyncClient(secondStore);
-    await pair(second);await second.unlockProfiles(first.passphrase);await second.download();
-    first.setAuto(true);second.setAuto(true);
+    await pair(second);await second.unlockProfiles(first.passphrase);await second.autoSweep();
+    assert.equal(second.status().autoEnabled,true);assert.equal(second.revision,1);
     firstStore.data.Sessions[0].Name='Updated web server';
     secondStore.data.Sessions.push({Id:'db',Name:'Database',Host:'192.0.2.20'});
-    await first.autoTick();const merged=await second.autoTick();
+    await first.autoSweep();const merged=await second.autoSweep();
     assert.equal(merged.autoState,'idle');assert.equal(merged.changedLocal,true);
     assert.deepEqual(secondStore.data.Sessions.map(h=>h.Name),['Updated web server','Database']);
-    await first.autoTick();
+    await first.autoSweep();
     firstStore.data.Sessions[0].Name='First concurrent edit';
     secondStore.data.Sessions[0].Name='Second concurrent edit';
-    await first.autoTick();const conflict=await second.autoTick();
+    await first.autoSweep();const conflict=await second.autoSweep();
     assert.equal(conflict.autoState,'conflict');assert.equal(conflict.autoConflicts.length,1);
     const before=f.service.db.snapshot('admin','personal').revision;
     await second.resolveKeepLocal();assert.equal(second.revision,before+1);
     assert.ok((await second.history()).length>0);
-    // The configured history retention is three versions; restore a retained one.
+    // The configured history retention is three versions. Restore through WebUI,
+    // then both independently paired desktops receive that revision automatically.
+    await first.autoSweep();
     const retained=(await second.history()).at(-1).revision;
-    const restored=await second.restoreVersion(retained);
-    assert.equal(restored.revision,before+2);
+    const historical=f.service.db.history('admin','personal',retained);
+    const expected=second.decrypt(historical.blob);
+    const restored=await f.request('/console/api/vault-restore',{headers:browser.headers,
+      body:{vaultId:'personal',revision:retained,expected_revision:before+1}});
+    assert.equal(restored.status,200);assert.equal(restored.body.revision,before+2);
+    assert.equal((await first.autoSweep()).autoState,'idle');
+    assert.equal((await second.autoSweep()).autoState,'idle');
+    assert.deepEqual(firstStore.data.Sessions,expected.Sessions);
+    assert.deepEqual(secondStore.data.Sessions,expected.Sessions);
+    assert.equal(f.service.db.snapshot('admin','personal').revision,before+2);
     const rememberedToken=resumed.token;
     await resumed.signOut();
     assert.equal(fs.existsSync(resumed.sessionFile),false);
