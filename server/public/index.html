@@ -39,9 +39,13 @@
           <button id="refresh-devices" class="quiet">Refresh devices</button>
         </section>
         <section class="card">
-          <div class="card-title"><span class="number">03</span><h2>Encrypted profile backups</h2></div>
-          <p>Manage uploads, downloads and version history in the desktop app. The profile recovery passphrase stays on your desktop.</p>
+          <div class="card-title"><span class="number">03</span><h2>Vaults and version history</h2></div>
+          <p>Profiles synchronize automatically between unlocked desktops. Browse encrypted revision history or restore an earlier version without exposing the recovery passphrase.</p>
           <div id="vaults" class="list"></div>
+          <label>Vault history<select id="history-vault" aria-label="Vault history"></select></label>
+          <p id="history-current" class="hint" role="status"></p>
+          <div id="vault-history" class="list history-list" aria-live="polite"></div>
+          <p class="hint">Restoring creates a new revision. Pending desktop edits may require conflict resolution. Older encryption formats require restoration in the unlocked desktop app.</p>
         </section>
         <section class="card">
           <div class="card-title"><span class="number">04</span><h2>Vaultwarden</h2></div>
