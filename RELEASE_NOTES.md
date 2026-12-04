@@ -1,3 +1,12 @@
+ShiroTerm 0.4.4 — Encrypted credentials and experimental Secure AutoFill
+
+- Synchronize saved SSH/SFTP passwords and shared Keychain credentials end-to-end using Sync Server protocol 5, with explicit opt-in, revision checks and connection identity binding.
+- Promote a previously saved local password to encrypted sync without retyping it; existing local-only passwords are not silently uploaded.
+- Newly imported or generated SSH keys offer vault synchronization by default; local key files remain device-local, and key passphrase sync requires explicit consent.
+- Windows Secure AutoFill is an opt-in experimental integration. A verified MikroTik process must expose one unambiguous masked login form, the expected router and username, and an unchecked Keep Password control. No password in process arguments, environment or clipboard; unsupported forms fall back to manual sign-in.
+- Real HTTPS integration tests verify independently paired clients and actual SSH password and private-key authentication.
+- Upgrade the server first, then all clients. Existing named-vault local-only passwords from the former shared local storage are not automatically copied; re-enter them explicitly if needed.
+
 ShiroTerm 0.4.3 — Windows updater reliability
 
 - Fix Windows PowerShell silently exiting before running the update script when started with DETACHED_PROCESS.
