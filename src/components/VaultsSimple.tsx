@@ -37,7 +37,7 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
       }catch{/* Keep local display during network interruptions. */}
     };
     void check();
-    const timer=setInterval(()=>void check(),12000);
+    const timer=setInterval(()=>void check(),4000);
     return()=>{active=false;clearInterval(timer);};
   },[]);
   const perform=async(task:()=>Promise<unknown>,success:string)=>{
@@ -142,12 +142,7 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
               <small>Hasło nie opuszcza komputera. Po odblokowaniu sejf synchronizuje się w tle.</small>
             </div>}
             <p>Automatyczna synchronizacja: {status.autoEnabled?status.autoState:'wstrzymana / zablokowana'} · {status.lastAutoSync?new Date(status.lastAutoSync).toLocaleTimeString():'jeszcze nie synchronizowano'}</p>
-            <div className="vaults-actions">
-              <button className="primary-button" disabled={busy||!status.encryptionReady}
-                onClick={upload}><CloudUpload size={17}/> Zapisz na serwerze</button>
-              <button className="secondary-button" disabled={busy||!status.encryptionReady||!status.remoteExists}
-                onClick={download}><CloudDownload size={17}/> Pobierz na komputer</button>
-            </div>
+            <p className="hint">Zmiany zapisane w aplikacji są wysyłane i pobierane automatycznie. Nie trzeba wykonywać osobnej kopii na serwerze.</p>
             {!!conflicts.length&&<div className="inline-error">
               Konflikt zmian ({conflicts.length}). Wybierz wersję w ustawieniach zaawansowanych.
             </div>}
@@ -161,12 +156,20 @@ export default function VaultsSimple({onDownload}:{onDownload:(themes?:TerminalT
             <div className="vaults-advanced-body">
               <div className="vaults-setting-row">
                 <div><strong>Automatyczna synchronizacja</strong></div>
-                <button className="secondary-button" disabled={busy||!status.encryptionReady||false}
+                <button className="secondary-button" disabled={busy||!status.encryptionReady}
                   onClick={()=>void perform(()=>window.shiro.syncAutoSet(!status.autoEnabled),
                     status.autoEnabled?'Automatyczna synchronizacja wyłączona.':'Automatyczna synchronizacja włączona.')}>
                   {status.autoEnabled?'Wyłącz':'Włącz'}
                 </button>
               </div>
+              <details><summary>Ręczne operacje awaryjne</summary>
+            <div className="vaults-actions">
+              <button className="primary-button" disabled={busy||!status.encryptionReady}
+                onClick={upload}><CloudUpload size={17}/> Zapisz na serwerze</button>
+              <button className="secondary-button" disabled={busy||!status.encryptionReady||!status.remoteExists}
+                onClick={download}><CloudDownload size={17}/> Pobierz na komputer</button>
+            </div>
+              </details>
               <div className="vaults-setting-row">
                 <div><strong>Poprzednie wersje</strong></div>
                 <select aria-label="Wybierz poprzednią wersję" value={revision}
