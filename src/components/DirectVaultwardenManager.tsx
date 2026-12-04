@@ -21,7 +21,7 @@ export default function DirectVaultwardenManager(){
     if(active.current){
       setStatus(state);
       if(rows)setItems(rows);else if(!state.connected)setItems([]);
-      if(!state.connected){setPassword('');setCode('');}
+      // Do not clear typed login fields during a status poll.
     }
     return state;
   };
@@ -36,7 +36,7 @@ export default function DirectVaultwardenManager(){
     return()=>{active.current=false;window.clearInterval(timer);};
   },[]);
   const run=async(task:()=>Promise<void>)=>{
-    if(running.current||polling.current)return;
+    if(running.current)return;
     running.current=true;setBusy(true);setError('');setMessage('');
     try{await task();}
     catch(e){if(active.current)setError(errorText(e));}
@@ -46,7 +46,7 @@ export default function DirectVaultwardenManager(){
   const toggle=()=>void run(async()=>{
     if(!enabled&&!await confirmAction('Enable local Vaultwarden login using the official Bitwarden CLI? Only enter credentials for a server you trust.','Enable direct Vaultwarden','Enable'))return;
     if(enabled&&connected&&!await confirmAction('Lock the local Vaultwarden session and disable the integration?'))return;
-    await window.shiro.vaultDirectSetEnabled(!enabled);await update();
+    await window.shiro.vaultDirectSetEnabled(!enabled);setPassword('');setCode('');await update();
   });
   const signIn=()=>void run(async()=>{
     if(!server.trim()||!email.trim()||!password)return;
