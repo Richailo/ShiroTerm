@@ -25,6 +25,9 @@ function fixture(){
       if(args[0]==='login')result=crypto.randomBytes(32).toString('base64');
       if(args[0]==='list')result=JSON.stringify([...items.values(),{type:3,name:'Card'}]);
       if(args[0]==='get')result=JSON.stringify(items.get(args[2]));
+      if(args[0]==='delete'){
+        const row=items.get(args[2]);items.set(args[2],{...row,deletedDate:'2026-11-15T12:00:00Z'});
+      }
       if(args[0]==='edit'||args[0]==='create'){
         const value=JSON.parse(Buffer.from(input.trim(),'base64').toString('utf8'));
         value.id=args[0]==='edit'?args[2]:crypto.randomUUID();value.revisionDate='2026-11-15T11:00:00Z';
@@ -79,5 +82,30 @@ test('Vaultwarden writes use stdin, preserve metadata and reject stale or organi
     const created=await f.vault.write('alice',{name:'New login',username:'demo',password:'fixture-new-password'});
     assert.match(created.id,/^[a-f0-9-]{36}$/);
     await assert.rejects(f.vault.password('alice','../../private'),/Invalid Vaultwarden/);
+  }finally{f.close();}
+});
+
+test('Vaultwarden metadata-only edit, username matching, protected items and trash are guarded',async()=>{
+  const f=fixture();
+  try{
+    await f.vault.connect('alice',{email:'alice@example.test',password:'fixture-master'});
+    const item=f.personal;
+    const updated=await f.vault.write('alice',{itemId:item.id,name:'Renamed',username:'demo',expectedRevision:item.revisionDate},true);
+    assert.equal(f.items.get(item.id).login.password,item.login.password);
+    await assert.rejects(f.vault.password('alice',item.id,'other-user'),/username does not match/);
+    assert.equal((await f.vault.password('alice',item.id,'demo')).password,item.login.password);
+    f.items.set(item.id,{...f.items.get(item.id),reprompt:1});
+    await assert.rejects(f.vault.password('alice',item.id,'demo'),/master-password confirmation/);
+    await assert.rejects(f.vault.write('alice',{itemId:item.id,name:'x',username:'demo',expectedRevision:updated.revisionDate},true),/master-password confirmation/);
+    await assert.rejects(f.vault.remove('alice',{itemId:item.id,expectedRevision:updated.revisionDate}),/master-password confirmation/);
+    f.items.set(item.id,{...f.items.get(item.id),reprompt:0});
+    await assert.rejects(f.vault.remove('alice',{itemId:f.organization.id,expectedRevision:f.organization.revisionDate}),/Only personal/);
+    await assert.rejects(f.vault.remove('alice',{itemId:item.id,expectedRevision:'stale'}),/changed/);
+    assert.equal(f.calls.filter(c=>c.args[0]==='delete').length,0);
+    assert.equal((await f.vault.remove('alice',{itemId:item.id,expectedRevision:updated.revisionDate})).deleted,true);
+    const deletion=f.calls.find(c=>c.args[0]==='delete');
+    assert.deepEqual(deletion.args,['delete','item',item.id,'--nointeraction']);
+    assert.ok(!(await f.vault.items('alice')).items.some(i=>i.id===item.id));
+    await assert.rejects(f.vault.password('alice',item.id),/not found/);
   }finally{f.close();}
 });
