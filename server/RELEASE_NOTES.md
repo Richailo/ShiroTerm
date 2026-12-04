@@ -1,3 +1,10 @@
+ShiroTerm Sync Server 0.3.3 — Protocol 5 credential synchronization
+
+- Support password-compatible encrypted snapshots for SSH/SFTP and Keychain credentials in addition to WinBox and managed SSH keys.
+- Reject legacy overwrites and historical downgrades that could remove encrypted password records.
+- Include the native updater directory permission fix. Existing standalone host updater installations must be updated to a protocol-5-compatible worker before installing this version.
+- No server-side plaintext password or private-key storage is introduced.
+
 ShiroTerm Sync Server 0.3.2 — Password-compatible encrypted vaults and native updates
 
 - Sync protocol 4 supports end-to-end encrypted WinBox host password records without access to plaintext.
