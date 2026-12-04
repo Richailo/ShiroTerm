@@ -298,3 +298,14 @@ continue to use manual .deb upgrades. Server host updaters need the same public
 key installed in their root-owned configuration. Never trust a key simply because
 it was downloaded alongside an unverified update.
 
+
+### MikroTik WinBox passwords
+
+ShiroTerm 0.4.2 can save a per-host WinBox password with explicit opt-in and
+synchronize it through an unlocked vault using Sync Server 0.3.2 or newer
+(protocol 4). Local records are encrypted by the OS credential store and server
+snapshots are encrypted end-to-end. Upgrade the server first, then all clients.
+Older clients cannot replace password-compatible snapshots. The external WinBox
+launcher does not put passwords in process arguments. Use the explicit Copy
+saved password action or WinBox's own Keep Password option for automatic sign-in.
+Copied passwords may remain in clipboard history.
