@@ -4,9 +4,11 @@
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const crypto=require('node:crypto');
-const {execFile}=require('node:child_process');
+const {execFile,spawn}=require('node:child_process');
 const {promisify}=require('node:util');
-const {createReadStream}=require('node:fs');
+const {createReadStream,createWriteStream}=require('node:fs');
+const {Transform}=require('node:stream');
+const {pipeline}=require('node:stream/promises');
 const run=promisify(execFile);
 const VERSION='2026.11.1';
 const builds={
@@ -69,19 +71,37 @@ async function downloadArchive(directory,{info=build(),fetcher=fetch}={}){
     return file;
   }finally{if(handle)await handle.close().catch(()=>{});await fs.rm(temp,{force:true}).catch(()=>{});}
 }
-async function extractCli(archive,directory,{info=build(),execute=run,platform=process.platform}={}){
+async function extractCli(archive,directory,{info=build(),execute=run,platform=process.platform,start=spawn}={}){
   if(!await validArchive(archive,info))throw Error('Install the verified Bitwarden CLI first.');
-  const tar=platform==='win32'?path.win32.join(process.env.SystemRoot||'C:\\Windows','System32','tar.exe'):'/usr/bin/tar';
+  const windows=platform==='win32';
+  const program=windows?path.win32.join(process.env.SystemRoot||'C:\\Windows','System32','tar.exe'):'/usr/bin/unzip';
   const options={windowsHide:true,timeout:60000,maxBuffer:16384};
-  const names=(await execute(tar,['-tf',archive],options)).stdout.trim().split(/\r?\n/);
-  const verbose=(await execute(tar,['-tvf',archive],options)).stdout.trim().split(/\r?\n/);
-  if(names.length!==1||names[0]!==info.filename||verbose.length!==1||!verbose[0].startsWith('-'))
-    throw Error('Unexpected Bitwarden CLI archive contents.');
+  let names;
+  try{names=(await execute(program,windows?['-tf',archive]:['-Z','-1',archive],options)).stdout.trim().split(/\r?\n/);}
+  catch{throw Error('Cannot read the verified CLI archive. Install the system unzip utility on Linux.');}
+  if(names.length!==1||names[0]!==info.filename)throw Error('Unexpected Bitwarden CLI archive contents.');
   await fs.mkdir(directory,{mode:0o700});
-  await execute(tar,['-xf',archive,'-C',directory],options);
-  const executable=path.join(directory,info.filename),s=await fs.lstat(executable);
-  if(!s.isFile()||s.size<1024||s.size>180*1024*1024)throw Error('Invalid Bitwarden CLI binary.');
-  if(platform!=='win32')await fs.chmod(executable,0o700);
-  return executable;
+  const executable=path.join(directory,info.filename);
+  // Stream only the one verified entry into a new regular file, never extract
+  // archive paths or follow link entries. Limit the expanded size.
+  const child=start(program,windows?['-xOf',archive,info.filename]:['-p',archive,info.filename],
+    {shell:false,windowsHide:true,stdio:['ignore','pipe','ignore']});
+  let bytes=0;
+  const completed=new Promise((resolve,reject)=>{
+    child.once('error',()=>reject(Error('Could not extract Bitwarden CLI.')));
+    child.once('close',code=>code===0?resolve():reject(Error('Could not extract Bitwarden CLI.')));
+  });
+  const timer=setTimeout(()=>{try{child.kill();}catch{}},60000);
+  try{
+    await Promise.all([completed,pipeline(child.stdout,new Transform({transform(chunk,_encoding,callback){
+      bytes+=chunk.length;
+      callback(bytes>180*1024*1024?Error('Bitwarden CLI archive expanded beyond its limit.'):null,chunk);
+    }}),createWriteStream(executable,{flags:'wx',mode:0o700}))]);
+    const s=await fs.lstat(executable);
+    if(!s.isFile()||s.size<1024||s.size!==bytes)throw Error('Invalid Bitwarden CLI binary.');
+    if(!windows)await fs.chmod(executable,0o700);
+    return executable;
+  }catch(error){try{child.kill();}catch{}await fs.rm(executable,{force:true}).catch(()=>{});throw error;}
+  finally{clearTimeout(timer);}
 }
 module.exports={VERSION,build,validArchive,downloadArchive,extractCli};
