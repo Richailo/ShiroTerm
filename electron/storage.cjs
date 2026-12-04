@@ -166,16 +166,58 @@ class Store {
       Version:row.Version,Password:this.safeStorage.decryptString(Buffer.from(row.Sealed,'base64'))
     }]));
   }
+  passwordRecord(kind,id){
+    return (this.config.SyncedPasswords||[]).find(row=>row.Id===kind+':'+id);
+  }
+  passwordBinding(kind,row,config=this.config){
+    if(kind==='credential')return JSON.stringify(['credential',row.User,row.VaultItemId||'']);
+    const credential=config.Credentials.find(c=>c.Id===row.CredentialId);
+    return JSON.stringify(['host',row.Protocol,row.Host,row.Port,row.User||credential?.User||'',row.CredentialId||'']);
+  }
+  saveSyncedPassword(kind,id,password,expectedVersion,expected){
+    if(!['host','credential'].includes(kind))throw Error('Invalid password record type.');
+    const row=(kind==='host'?this.config.Sessions:this.config.Credentials).find(r=>r.Id===id);
+    if(!row||kind==='host'&&!['SSH','SFTP'].includes(row.Protocol))throw Error('Password record not found.');
+    if(typeof password!=='string'||password.length>4096)throw Error('Invalid password.');
+    if(expected===undefined||expected===null)throw Error('Reopen the current record before saving its password.');
+    assertUnchanged(row,expected,kind==='host'?normalizeHost:normalizeCredential);
+    const previous=this.passwordRecord(kind,id);
+    if(expectedVersion!==(previous?.Version||''))throw Error('The saved password changed on another device. Reopen this record.');
+    if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
+    const Id=kind+':'+id,Version=crypto.randomUUID(),Binding=this.passwordBinding(kind,row);
+    const record={Id,Version,Binding,Present:password!=='',Sealed:this.safeStorage.encryptString(password).toString('base64')};
+    this.commitConfig({...this.config,SyncedPasswords:[...(this.config.SyncedPasswords||[]).filter(r=>r.Id!==Id),record]});
+    return Version;
+  }
+  snapshotPasswords(){
+    if(this.config.SyncedPasswords===undefined)return null;
+    if(this.config.SyncedPasswords.length&&!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
+    return new Map(this.config.SyncedPasswords.map(row=>[row.Id,{Version:row.Version,Binding:row.Binding,
+      Password:this.safeStorage.decryptString(Buffer.from(row.Sealed,'base64'))}]));
+  }
+  syncedPassword(kind,row){
+    const secret=this.passwordRecord(kind,row.Id);
+    if(!secret)return undefined;
+    if(secret.Binding!==this.passwordBinding(kind,row))throw Error('The synchronized password belongs to a different connection identity.');
+    if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
+    return this.safeStorage.decryptString(Buffer.from(secret.Sealed,'base64'));
+  }
   list() {
     const result=JSON.parse(JSON.stringify(this.config));
     result.SshKeys=(result.SshKeys||[]).map(sshKeys.metadata);
     delete result.KeySyncScope;
     delete result.WinBoxSecrets;
-    result.Credentials=result.Credentials.map(c=>({...c,
-      HasStoredPassword:!!this.secrets['credential:'+c.Id]}));
-    result.Sessions=result.Sessions.map(h=>({...h,
-      HasStoredPassword:!!this.secrets[h.Id]||!!this.winBoxSecret(h.Id),
-      ...(h.Protocol==='WINBOX'?{WinBoxPasswordVersion:this.winBoxSecret(h.Id)?.Version||''}:{})}));
+    delete result.SyncedPasswords;
+    result.Credentials=result.Credentials.map(c=>{
+      const record=this.passwordRecord('credential',c.Id);
+      return {...c,HasStoredPassword:record?record.Present:!!this.secrets['credential:'+c.Id],PasswordVersion:record?.Version||''};
+    });
+    result.Sessions=result.Sessions.map(h=>{
+      const record=this.passwordRecord('host',h.Id);
+      return {...h,HasStoredPassword:record?record.Present:!!this.secrets[h.Id]||!!this.winBoxSecret(h.Id),
+        PasswordVersion:record?.Version||'',
+        ...(h.Protocol==='WINBOX'?{WinBoxPasswordVersion:this.winBoxSecret(h.Id)?.Version||''}:{})};
+    });
     return result;
   }
   commitConfig(next) {
@@ -262,6 +304,26 @@ class Store {
       if(this.config.WinBoxSecrets.length)throw Error('Use a password-compatible snapshot to restore this vault.');
       synced.WinBoxSecrets=[];
     }
+    if(data.PasswordSync===true){
+      const incoming=[];
+      for(const [kind,rows] of [['host',data.Sessions],['credential',data.Credentials]]){
+        for(const row of rows){
+          if(row.PasswordAuth===undefined)continue;
+          const auth=row.PasswordAuth,normalized=(kind==='host'?synced.Sessions:synced.Credentials).find(r=>r.Id===row.Id);
+          if(!normalized||kind==='host'&&!['SSH','SFTP'].includes(normalized.Protocol)||
+             !auth||!sshKeys.uuid.test(auth.Version||'')||typeof auth.Password!=='string'||auth.Password.length>4096||
+             auth.Binding!==this.passwordBinding(kind,normalized,synced))
+            throw Error('Invalid synchronized password or changed connection identity.');
+          if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
+          incoming.push({Id:kind+':'+row.Id,Version:auth.Version,Binding:auth.Binding,Present:auth.Password!=='',
+            Sealed:this.safeStorage.encryptString(auth.Password).toString('base64')});
+        }
+      }
+      synced.SyncedPasswords=incoming;
+    }else if(this.config.SyncedPasswords!==undefined){
+      if(this.config.SyncedPasswords.length)throw Error('Use a password-compatible snapshot to restore this vault.');
+      synced.SyncedPasswords=[];
+    }
     if(scope||this.config.KeySyncScope)synced.KeySyncScope=scope||this.config.KeySyncScope;
     return synced;
   }
@@ -342,14 +404,24 @@ class Store {
     const item=normalizeCredential(raw);
     const index=this.config.Credentials.findIndex(c=>c.Id===item.Id);
     assertUnchanged(this.config.Credentials[index],expected,normalizeCredential);
+    const previous=this.config.Credentials[index];
+    if(previous&&this.passwordBinding('credential',previous)!==this.passwordBinding('credential',item)&&
+       (this.passwordRecord('credential',item.Id)?.Present||
+        this.config.Sessions.some(h=>h.CredentialId===item.Id&&(this.passwordRecord('host',h.Id)?.Present||this.winBoxSecret(h.Id)))))
+      throw Error('Remove synchronized passwords before changing the credential identity.');
     if(index>=0)this.config.Credentials[index]=item;
     else this.config.Credentials.push(item);
     atomicWrite(this.configFile,this.config);
-    return {...item,HasStoredPassword:!!this.secrets['credential:'+item.Id]};
+    return this.list().Credentials.find(c=>c.Id===item.Id);
   }
   removeCredential(id,expected) {
     assertUnchanged(this.config.Credentials.find(c=>c.Id===id),expected,normalizeCredential);
     if(typeof id!=='string'||!id||id.length>100)throw new Error('Invalid credential ID');
+    if(expected?.PasswordVersion!==undefined&&expected.PasswordVersion!==(this.passwordRecord('credential',id)?.Version||''))
+      throw Error('The saved password changed on another device. Reopen this record.');
+    if(this.config.Sessions.some(h=>h.CredentialId===id&&(this.passwordRecord('host',h.Id)?.Present||this.winBoxSecret(h.Id))))
+      throw Error('Remove synchronized host passwords before deleting the linked credential.');
+    if(this.config.SyncedPasswords!==undefined)this.config.SyncedPasswords=this.config.SyncedPasswords.filter(r=>r.Id!=='credential:'+id);
     this.config.Credentials=this.config.Credentials.filter(c=>c.Id!==id);
     for(const host of this.config.Sessions) {
       if(host.CredentialId===id)host.CredentialId='';
@@ -369,16 +441,25 @@ class Store {
       if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
       return this.safeStorage.decryptString(Buffer.from(winBox.Sealed,'base64'));
     }
-    const hostPass=this.readPassword(host.Id);
+    const synced=this.syncedPassword('host',host);
+    const hostPass=synced===undefined?this.readPassword(host.Id):synced;
     if(hostPass)return hostPass;
-    if(host.CredentialId && this.config.Credentials.some(c=>c.Id===host.CredentialId))
-      return this.readPassword('credential:'+host.CredentialId);
+    const credential=this.config.Credentials.find(c=>c.Id===host.CredentialId);
+    if(credential){
+      const shared=this.syncedPassword('credential',credential);
+      return shared===undefined?this.readPassword('credential:'+credential.Id):shared;
+    }
     return '';
   }
   saveHost(raw,expected) {
     const item=normalizeHost(raw);
     const i=this.config.Sessions.findIndex(x=>x.Id===item.Id);
     assertUnchanged(this.config.Sessions[i],expected,normalizeHost);
+    const saved=this.passwordRecord('host',item.Id);
+    if(saved?.Present&&saved.Binding!==this.passwordBinding('host',item))
+      throw Error('Forget the synchronized password before changing its connection identity.');
+    if(saved&&!saved.Present&&saved.Binding!==this.passwordBinding('host',item))
+      throw Error('Clear the synchronized password record before changing its connection identity.');
     if(this.winBoxSecret(item.Id)){
       const old=this.config.Sessions[i];
       if(!old||['Protocol','Host','Port','User','CredentialId'].some(key=>old[key]!==item[key]))
@@ -406,7 +487,10 @@ class Store {
     assertUnchanged(this.config.Sessions.find(h=>h.Id===id),expected,normalizeHost);
     if(expected!==undefined&&expected?.WinBoxPasswordVersion!==undefined&&expected.WinBoxPasswordVersion!==(this.winBoxSecret(id)?.Version||''))
       throw Error('The saved password changed on another device. Reopen this host.');
+    if(expected?.PasswordVersion!==undefined&&expected.PasswordVersion!==(this.passwordRecord('host',id)?.Version||''))
+      throw Error('The saved password changed on another device. Reopen this record.');
     const next={...this.config,Sessions:this.config.Sessions.filter(h=>h.Id!==id)};
+    if(next.SyncedPasswords!==undefined)next.SyncedPasswords=next.SyncedPasswords.filter(row=>row.Id!=='host:'+id);
     if(next.WinBoxSecrets!==undefined)next.WinBoxSecrets=next.WinBoxSecrets.filter(row=>row.Id!==id);
     this.commitConfig(next);
     delete this.secrets[id]; atomicWrite(this.secretFile,this.secrets);
@@ -439,6 +523,8 @@ class Store {
     atomicWrite(this.knownFile,this.known);
   }
   savePassword(id,password) {
+    const kind=id.startsWith('credential:')?'credential':'host',recordId=kind==='credential'?id.slice(11):id;
+    if(this.passwordRecord(kind,recordId))throw Error('This password is synchronized. Update it using the synchronized password option.');
     if(typeof password!=='string' || password.length>4096)throw new Error('Invalid password');
     if(!secureStorageAvailable(this.safeStorage))throw new Error('Secure credential storage unavailable. Unlock your system keyring to save passwords.');
     if(password==='')delete this.secrets[id];
