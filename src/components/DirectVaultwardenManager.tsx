@@ -9,6 +9,7 @@ export default function DirectVaultwardenManager(){
   const [items,setItems]=useState<VaultServerItem[]>([]);
   const [server,setServer]=useState('');
   const [email,setEmail]=useState('');
+  const [certificate,setCertificate]=useState<{subject:string;fingerprint:string;validTo:string}|null>(null);
   const [password,setPassword]=useState('');
   const [code,setCode]=useState('');
   const [busy,setBusy]=useState(false);
@@ -42,6 +43,11 @@ export default function DirectVaultwardenManager(){
     catch(e){if(active.current)setError(errorText(e));}
     finally{running.current=false;if(active.current)setBusy(false);}
   };
+  useEffect(()=>{
+    let live=true;setCertificate(null);
+    if(server.trim())void window.shiro.vaultDirectCertificateInfo(server.trim()).then(value=>{if(live)setCertificate(value);}).catch(()=>{});
+    return()=>{live=false;};
+  },[server]);
   const enabled=status?.enabled===true,connected=enabled&&status?.connected===true;
   const toggle=()=>void run(async()=>{
     if(!enabled&&!await confirmAction('Enable local Vaultwarden login using the official Bitwarden CLI? Only enter credentials for a server you trust.','Enable direct Vaultwarden','Enable'))return;
@@ -71,12 +77,21 @@ export default function DirectVaultwardenManager(){
       {enabled&&status?.installed&&!connected&&<form className="keychain-fields" onSubmit={e=>{e.preventDefault();signIn();}}>
         <h3>Connect to Vaultwarden</h3>
         <label>Server address<input type="url" required disabled={busy} value={server} placeholder="https://vault.example.com" onChange={e=>setServer(e.target.value)}/></label>
+        <div className="keychain-buttons">
+          <button type="button" className="secondary-button" disabled={busy||!server.trim()} onClick={()=>void run(async()=>{
+            const trusted=await window.shiro.vaultDirectCertificateImport(server.trim());if(trusted)setCertificate(trusted);
+          })}>Trust custom CA / certificate</button>
+          {certificate&&<button type="button" className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{
+            await window.shiro.vaultDirectCertificateRemove(server.trim());setCertificate(null);
+          })}>Remove certificate</button>}
+        </div>
+        {certificate&&<p className="info-note">Trusted certificate: {certificate.subject} · SHA-256 {certificate.fingerprint}</p>}
         <label>Email<input type="email" required disabled={busy} value={email} autoComplete="username" onChange={e=>setEmail(e.target.value)}/></label>
         <label>Master password<input type="password" required disabled={busy} value={password} autoComplete="off" onChange={e=>setPassword(e.target.value)}/></label>
         <label>Authenticator code (optional)<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} disabled={busy} value={code}
           autoComplete="one-time-code" onChange={e=>setCode(e.target.value)}/></label>
         <button className="primary-button" type="submit" disabled={busy||!server.trim()||!email.trim()||!password}><LogIn size={15}/> Sign in</button>
-        <p className="info-note">Use a trusted HTTPS certificate. Passwords are never saved in ShiroTerm; TOTP is supported through the CLI. Other MFA methods may require the official Vaultwarden web app.</p>
+        <p className="info-note">Use a trusted HTTPS certificate or import your own CA. The master password is never persisted; TOTP is supported through the CLI. Other MFA methods may require the official Vaultwarden web app.</p>
       </form>}
       {connected&&<div className="keychain-vault-status">
         <ShieldCheck size={17}/><span>Connected to {status?.server} as {status?.account}</span>
