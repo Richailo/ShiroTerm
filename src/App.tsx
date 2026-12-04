@@ -256,6 +256,11 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
           onChange={e=>setRemember(e.target.checked)}/> Save encrypted password</label>
         {remember&&<label className="check-row"><input type="checkbox" checked={syncPassword||!!draft.PasswordVersion}
           disabled={!!draft.PasswordVersion} onChange={e=>setSyncPassword(e.target.checked)}/> Sync password in this vault (end-to-end encrypted)</label>}
+        {!draft.PasswordVersion&&draft.HasStoredPassword&&!newRecord&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
+          if(!await confirmAction('Synchronize the existing local password in this encrypted vault?','Synchronize password','Synchronize'))return;
+          try{const version=await window.shiro.promoteLocalPassword('host',host.Id,host);onSaved({...host,PasswordVersion:version,HasStoredPassword:true});}
+          catch(problem){setError(terminalInputError(problem));}
+        }}>Sync existing saved password</button>}
         {!!draft.PasswordVersion&&draft.HasStoredPassword&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
           if(!await confirmAction('Remove this password from all synchronized devices?','Forget password','Remove'))return;
           try{const version=await window.shiro.saveSyncedPassword('host',draft.Id,'',draft.PasswordVersion||'',host);onSaved({...host,HasStoredPassword:false,PasswordVersion:version});}
