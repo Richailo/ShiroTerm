@@ -800,6 +800,7 @@ class SyncClient {
         this.vaultListAt=Date.now();this.metadataFailures=0;this.metadataRetryAt=0;
       }catch(error){
         if(!sameAccount())return this.status();
+        if(error.status===401||error.status===403){this.logout();this.autoError='Device access has expired or been revoked. Pair this device again.';return this.status();}
         this.metadataFailures=Math.min(5,(this.metadataFailures||0)+1);
         this.metadataRetryAt=Date.now()+Math.min(60000,1000*2**this.metadataFailures);
         if(this.autoEnabled){this.autoState='error';this.autoError='Sync server unavailable; local changes retained.';}
@@ -810,7 +811,7 @@ class SyncClient {
       const activeRemote=this.authorizedVaults.find(v=>v.id===this.vaultId);
       if(activeRemote&&this.shouldReconcile(activeRemote.revision,activeThemes))
         active=await this.autoTick(activeThemes);
-      else if(activeRemote&&this.autoEnabled&&this.autoState==='error'&&this.baseline){
+      else if(activeRemote&&this.autoEnabled&&this.autoState==='error'&&this.baseline&&Date.now()>=(this.retryAt||0)&&activeRemote.revision===this.revision){
         this.autoState='idle';this.autoError='';active={...this.status(),changedLocal:false};
       }
       if(this.vaultId!=='personal')active.themePreferences=null;
