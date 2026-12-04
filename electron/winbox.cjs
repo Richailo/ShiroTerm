@@ -91,8 +91,8 @@ async function capabilities(file,{platform=process.platform,run=exec}={}){
   let version='';
   if(platform==='win32'){
     try{version=await windowsVersion(file,run);}catch{}
-    if(version.startsWith('3.'))return {version,arguments:true,workspace:true};
-    if(!version.startsWith('4.'))return {version,arguments:false,workspace:false};
+    if(/^[34]\./.test(version))return {version,arguments:true,workspace:true};
+    return {version,arguments:false,workspace:false};
   }
   const probeOptions={env:applicationEnvironment(),timeout:3000,maxBuffer:65536,windowsHide:true,
     cwd:path.dirname(file),encoding:'utf8'};
@@ -150,7 +150,17 @@ ConvertTo-Json -InputObject @($paths | Where-Object {$_} | Select-Object -Unique
     return Array.isArray(result)?result.filter(p=>typeof p==='string'&&path.win32.isAbsolute(p)).slice(0,100):[];
   }catch{return [];}
 }
-async function detect(settings,{override='',platform=process.platform,inspect=capabilities,discover=windowsDiscovery}={}){
+async function verifyWindowsPublisher(file,run=exec){
+  const command="Get-AuthenticodeSignature -LiteralPath $env:SHIRO_WINBOX_PROBE | Select-Object @{n='Status';e={$_.Status.ToString()}},@{n='Publisher';e={$_.SignerCertificate.Subject}} | ConvertTo-Json -Compress";
+  try{
+    const exe=path.win32.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+    const {stdout}=await run(exe,['-NoProfile','-NonInteractive','-Command',command],
+      {env:{...applicationEnvironment(),SHIRO_WINBOX_PROBE:file},timeout:5000,maxBuffer:16384,windowsHide:true});
+    const result=JSON.parse(stdout);
+    return result.Status==='Valid'&&/\bMikrotikls\b/i.test(result.Publisher||'');
+  }catch{return false;}
+}
+async function detect(settings,{override='',platform=process.platform,inspect=capabilities,discover=windowsDiscovery,verifyPublisher=verifyWindowsPublisher}={}){
   if(override||settings.WinBoxPath){
     const executable=await validateExecutable(override||settings.WinBoxPath,platform);
     return {executable,...await inspect(executable,{platform}),download:DOWNLOAD};
@@ -159,7 +169,7 @@ async function detect(settings,{override='',platform=process.platform,inspect=ca
     const extra=platform==='win32'?await discover():[];
     for(const candidate of [...new Set([...extra,...candidatePaths(platform)])]){
       const executable=await validateExecutable(candidate,platform).catch(()=>null);
-      if(executable)return {executable,...await inspect(executable,{platform}),download:DOWNLOAD};
+      if(executable&&(platform!=='win32'||await verifyPublisher(executable)))return {executable,...await inspect(executable,{platform}),download:DOWNLOAD};
     }
   }
   return {executable:'',version:'',arguments:false,workspace:false,download:DOWNLOAD};
@@ -186,4 +196,4 @@ async function launch(candidate,description={args:[],target:'',username:''},{run
     });
   });
 }
-module.exports={DOWNLOAD,address,webFigUrl,candidatePaths,windowsDiscovery,validateExecutable,capabilities,detect,launchArguments,launch};
+module.exports={DOWNLOAD,address,webFigUrl,candidatePaths,windowsDiscovery,verifyWindowsPublisher,validateExecutable,capabilities,detect,launchArguments,launch};
