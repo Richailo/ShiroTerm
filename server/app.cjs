@@ -106,6 +106,15 @@ async function createService({config,tls,now=()=>Math.floor(Date.now()/1000),vau
           limited('admin-update');
           return json(res,202,await queueUpdate(config,route.split('/').pop(),await body(),user,version));
         }
+        if(route==='/console/api/vault-history'&&method==='GET'){
+          const id=url.searchParams.get('vault')||'personal';
+          return json(res,200,{revision:db.snapshot(user,id).revision,...db.history(user,id)});
+        }
+        if(route==='/console/api/vault-restore'&&method==='POST'){
+          limited('vault-restore');
+          const input=await body();
+          return json(res,200,db.restoreSnapshot(user,input.vaultId||'personal',input,'Web console'));
+        }
         if(route==='/console/api/logout'&&method==='POST'){
           db.run('DELETE FROM sessions WHERE hash=?',session.hash);
           return json(res,200,{signedOut:true},{'Set-Cookie':auth.cookie('',0)});
@@ -186,7 +195,7 @@ async function createService({config,tls,now=()=>Math.floor(Date.now()/1000),vau
         const id=snapshot[1]||'personal';
         if(snapshot[2]==='snapshot'&&!snapshot[3]){
           if(method==='GET')return json(res,200,db.snapshot(user,id));
-          if(method==='PUT')return json(res,200,db.saveSnapshot(user,id,await body()));
+          if(method==='PUT')return json(res,200,db.saveSnapshot(user,id,await body(),{actor:session.label}));
         }
         if(snapshot[2]==='history'&&method==='GET')
           return json(res,200,db.history(user,id,snapshot[3]===undefined?undefined:Number(snapshot[3])));
