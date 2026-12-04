@@ -62,6 +62,8 @@ export interface UpdateStatus {phase:string;error:string;current:string;latest:s
   size:number;progress:{transferred:number;total:number;bytesPerSecond:number}|null;
   supported:boolean;installType:string;target:string;preferences:UpdatePreferences}
 export interface ShiroBridge {
+  onAppDialog(listener:(request:{id:string;options:import('./dialogs').DialogOptions})=>void):()=>void;
+  answerAppDialog(id:string,response:number):Promise<boolean>;
   profiles():Promise<Profiles>;
   connectionSettings():Promise<ConnectionSettings>;
   saveConnectionSettings(value:ConnectionSettings):Promise<ConnectionSettings>;
