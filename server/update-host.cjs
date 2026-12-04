@@ -188,15 +188,19 @@ async function main(filename){
     throw Error('Separate inbox, private and public status directories are required.');
   await trusted(config.publicKey);await trusted(statusDir);await trusted(privateDir);
   const statusFile=path.join(statusDir,'status.json');
-  const lock=path.join(privateDir,'update.lock');
+  const lockDir=config.lockDir?await localDir(config.lockDir):privateDir;
+  await trusted(lockDir);
+  const lock=path.join(lockDir,'update.lock');
   const lockHandle=await fs.open(lock,'wx',0o600);
   try{
-    const request=await consume(inbox);
-    if(!request)return;
-    let history=[];
-    try{history=JSON.parse(await fs.readFile(statusFile,'utf8')).history.slice(-29);}
+    let request=await consume(inbox),history=[],lastChecked=0;
+    try{const state=JSON.parse(await fs.readFile(statusFile,'utf8'));history=state.history.slice(-29);lastChecked=state.checkedAt||0;}
     catch{}
-    const publish=(state)=>writeAtomic(statusFile,JSON.stringify({...state,history}),0o644);
+    // Scheduled checks never install anything; installation always requires an explicit request.
+    if(!request&&Number.isInteger(config.autoCheckHours)&&config.autoCheckHours>=1&&config.autoCheckHours<=168&&
+       Date.now()-lastChecked>=config.autoCheckHours*3600000)request={command:'check',user:'automatic'};
+    if(!request)return;
+    const publish=(state)=>writeAtomic(statusFile,JSON.stringify({...state,history,checkedAt:Date.now()}),0o644);
     let latest='',notes='';
     try{
       const adapter=config.mode==='docker'?await dockerAdapter(config):
