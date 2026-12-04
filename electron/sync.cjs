@@ -538,6 +538,8 @@ class SyncClient {
       .every(key=>Array.isArray(data[key])))
       throw Error('Historical snapshot has an invalid structure');
     const current=this.decrypt(remote.blob);
+    if(current.WinBoxPasswordSync===true&&data.WinBoxPasswordSync!==true)
+      throw Error('This historical version predates password synchronization. Choose a password-compatible revision to avoid removing saved credentials.');
     preserveSchema(data,current);
     const prepared=this.prepareLocal(data);
     await this.requireConnectionProtocol(data);
