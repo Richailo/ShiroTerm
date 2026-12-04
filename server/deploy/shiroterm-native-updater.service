@@ -5,6 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+RuntimeDirectory=shiroterm-updater
+RuntimeDirectoryMode=0700
 ExecStart=/usr/bin/node /opt/shiroterm-updater/update-host.cjs /etc/shiroterm-updater.json
 TimeoutStartSec=35min
 UMask=0077
