@@ -2,7 +2,7 @@ import {useRef,useState,type FormEvent} from 'react';
 import {Cloud,Copy,Download,KeyRound,Plus,Save,Trash2,Upload} from 'lucide-react';
 import type {Host,Session,SshKey,SshKeyInput} from '../types';
 
-const empty={Name:'',algorithm:'ed25519',synced:false,syncPassphrase:false,passphrase:''};
+const empty={Name:'',algorithm:'ed25519',synced:true,syncPassphrase:false,passphrase:''};
 const algorithmName=(algorithm:string)=>algorithm==='ssh-ed25519'?'Ed25519':
   algorithm==='ssh-rsa'?'RSA':algorithm.replace('ecdsa-sha2-nistp','ECDSA P-');
 export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];hosts:Host[];
@@ -81,6 +81,7 @@ export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];ho
               onChange={e=>update({synced:e.target.value==='sync',syncPassphrase:false})}>
               <option value="local">This device</option><option value="sync">Sync in this vault</option>
             </select></label>
+            <p className="info-note">Keys imported into the Keychain can sync end-to-end. A local file selected in a host profile stays on that device.</p>
             {input.synced&&(!editing||key.Protected)&&<label className="check-row">
               <input type="checkbox" checked={input.syncPassphrase} onChange={e=>update({syncPassphrase:e.target.checked})}/>
               Synchronize key passphrase
