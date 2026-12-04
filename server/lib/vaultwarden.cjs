@@ -106,8 +106,9 @@ class Vaultwarden {
     return {items:session.items};
   });}
   password(user,id,expectedUsername){return this.locked(user,async()=>{
-    const session=this.require(user);
-    const item=this.json(await this.command(user,['get','item',itemId(id)],{session:session.key}));
+    const session=this.require(user),validated=itemId(id);
+    await this.command(user,['sync'],{session:session.key});
+    const item=this.json(await this.command(user,['get','item',validated],{session:session.key}));
     if(item.type!==1||item.deletedDate)fail(404,'Login item not found');
     if(item.reprompt)fail(403,'This item requires master-password confirmation. Open Vaultwarden directly.');
     if(expectedUsername!==undefined&&item.login?.username!==expectedUsername)fail(409,'Vaultwarden username does not match the linked credential.');
