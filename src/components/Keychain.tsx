@@ -1,3 +1,4 @@
+import {confirmAction} from '../dialogs';
 import {useEffect,useState} from 'react';
 import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2,UserRound} from 'lucide-react';
 import type {Credential,VaultServerItem,VaultServerStatus} from '../types';
@@ -47,7 +48,7 @@ export default function Keychain({items,onChange}:{
     const updating=!!selected.VaultItemId;
     const verb=updating?'Overwrite the password in the selected Vaultwarden item':
       'Create a new personal login item in Vaultwarden';
-    if(!confirm(verb+' for '+selected.Name+'?'))return;
+    if(!await confirmAction(verb+' for '+selected.Name+'?'))return;
     setVaultBusy(true);setVaultError('');
     try{
       const request={name:selected.Name.trim(),username:selected.User.trim(),
@@ -81,7 +82,7 @@ export default function Keychain({items,onChange}:{
   };
   const remove=async()=>{
     if(!selected)return;
-    if(!confirm('Remove this credential and disconnect it from its hosts?'))return;
+    if(!await confirmAction('Remove this credential and disconnect it from its hosts?'))return;
     setBusy(true);setError('');
     try{
       await window.shiro.removeCredential(selected.Id);
