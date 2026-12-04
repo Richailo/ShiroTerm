@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2,ExternalLink} from 'lucide-react';
 import type {Credential,Host,Session,SshKey,VaultServerItem,VaultServerStatus} from '../types';
 import SshKeys from './SshKeys';
@@ -24,14 +24,17 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       setPassword('');setVaultPassword('');
     }
   },[items,editingExisting,selected]);
-  const refreshVault=async()=>{
-    setVaultBusy(true);
+  const refreshInFlight=useRef(false);
+  const refreshVault=async(silent=false)=>{
+    if(refreshInFlight.current)return;
+    refreshInFlight.current=true;
+    if(!silent)setVaultBusy(true);
     try{
       const status=await window.shiro.vaultStatus();
       setVaultStatus(status);
       setVaultItems(status.connected?(await window.shiro.vaultItems()).items:[]);
-    }catch(error){setError(explain(error));}
-    finally{setVaultBusy(false);}
+    }catch(error){if(!silent)setError(explain(error));}
+    finally{refreshInFlight.current=false;if(!silent)setVaultBusy(false);}
   };
   useEffect(()=>{
     void refreshVault();
@@ -39,7 +42,8 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     void window.shiro.syncReady().then(state=>{
       if(state.connected)void refreshVault();
     }).catch(()=>{});
-    return unlisten;
+    const timer=window.setInterval(()=>void refreshVault(true),15000);
+    return()=>{unlisten();window.clearInterval(timer);};
   },[]);
   const open=(credential:Credential)=>{
     setEditingExisting(true);
