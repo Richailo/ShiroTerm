@@ -103,6 +103,7 @@ contextBridge.exposeInMainWorld('shiro',{
   copyText:text=>invoke('clipboard:write',text),
   readClipboard:()=>invoke('clipboard:read'),
   removeHost:(id,expected)=>invoke('profiles:remove',id,expected),
+  promoteLocalPassword:(kind,id,expected)=>invoke('password:promote',kind,id,expected),
   saveSyncedPassword:(kind,id,password,version,expected)=>invoke('password:sync-save',kind,id,password,version,expected),
   savePassword:(id,password)=>invoke('password:save',id,password),
   selectKey:()=>invoke('key:pick'),
