@@ -1,3 +1,10 @@
+ShiroTerm Sync Server 0.3.4 — Optional Vaultwarden management
+
+- Advertise management capability 1, support metadata-only personal login edits and soft deletion with revision checks.
+- Refuse retrieval of master-password-reprompt items and verify the linked username when supplied.
+- Keep the existing browser unlock and CLI account isolation. The optional switch is a desktop preference, not a server-side authorization boundary.
+- Profile sync protocol 5 is unchanged.
+
 ShiroTerm Sync Server 0.3.3 — Protocol 5 credential synchronization
 
 - Support password-compatible encrypted snapshots for SSH/SFTP and Keychain credentials in addition to WinBox and managed SSH keys.
