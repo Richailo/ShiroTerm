@@ -160,6 +160,12 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
               onChange={e=>setPassword(e.target.value)}/></label>
           <label className="check-row"><input type="checkbox" checked={syncPassword||!!selected.PasswordVersion}
             disabled={!!selected.PasswordVersion} onChange={e=>setSyncPassword(e.target.checked)}/> Synchronizuj hasło w sejfie (szyfrowanie E2EE)</label>
+          {selected.HasStoredPassword&&!selected.PasswordVersion&&editingExisting&&<button className="secondary-button" disabled={busy} onClick={async()=>{
+            if(!baseRecord.current||!await confirmAction('Zsynchronizować zapisane lokalnie hasło w tym szyfrowanym sejfie?'))return;
+            setBusy(true);setError('');try{const version=await window.shiro.promoteLocalPassword('credential',selected.Id,baseRecord.current);
+              const next={...baseRecord.current,PasswordVersion:version,HasStoredPassword:true};baseRecord.current=next;setSelected(next);await onChange();setMessage('Hasło będzie synchronizowane.');}
+            catch(error){setError(explain(error));}finally{setBusy(false);}
+          }}>Synchronizuj zapisane hasło</button>}
           {selected.HasStoredPassword&&<label className="check-row">
             <input type="checkbox" checked={clearPassword}
               onChange={e=>{setClearPassword(e.target.checked);setPassword('');}}/>
