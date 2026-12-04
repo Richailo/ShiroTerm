@@ -16,11 +16,11 @@ export interface SerialOptions {BaudRate:number;DataBits:number;StopBits:number;
   LineEnding:'CR'|'LF'|'CRLF';CharacterDelay:number;LineDelay:number}
 export interface SerialPort {path:string;name:string;manufacturer:string;vendorId:string;productId:string;identity:string}
 export interface SerialPreset {Id:string;Name:string;Note:string;Serial:SerialOptions}
-export interface ConnectionSettings {Serial:SerialOptions;WinBoxAuto:boolean;WinBoxPath:string;
+export interface ConnectionSettings {Serial:SerialOptions;WinBoxAuto:boolean;WinBoxSecureAutoFill?:boolean;WinBoxPath:string;
   WinBoxPort:number;WinBoxWorkspace:string}
 export interface WinBoxInfo {executable:string;version:string;arguments:boolean;workspace:boolean;download:string}
 export type WinBoxLaunch={launched:false;download:string}|{launched:true;pid:number;target:string;username:string;
-  prefilled:boolean;workspaceApplied:boolean;version:string}
+  prefilled:boolean;workspaceApplied:boolean;version:string;autoFill?:'submitted'|'unsupported'|'disabled'|'unverified'}
 export interface Folder {Id:string;Name:string;ParentId:string}
 export interface Credential {Id:string;Name:string;User:string;Notes:string;VaultItemId?:string;HasStoredPassword?:boolean;PasswordVersion?:string}
 export interface Snippet {Id:string;Name:string;Command:string}
