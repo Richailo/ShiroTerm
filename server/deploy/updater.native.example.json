@@ -1,7 +1,7 @@
 {
   "mode": "native-systemd",
   "installDir": "/opt/shiroterm-native/app",
-  "dataDir": "/var/lib/shiroterm",
+  "dataDir": "/var/lib/shiroterm-native/data",
   "service": "shiroterm-sync.service",
   "healthUrl": "https://10.77.1.235:8443/healthz",
   "healthCa": "/etc/shiroterm/cert.pem",
