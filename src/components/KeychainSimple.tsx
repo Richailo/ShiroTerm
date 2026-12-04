@@ -12,6 +12,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
   const baseRecord=useRef<Credential|null>(null);
   const [editingExisting,setEditingExisting]=useState(false);
   const [password,setPassword]=useState('');
+  const [syncPassword,setSyncPassword]=useState(true);
   const [clearPassword,setClearPassword]=useState(false);
   const [vaultPassword,setVaultPassword]=useState('');
   const [vaultStatus,setVaultStatus]=useState<VaultServerStatus|null>(null);
@@ -70,11 +71,14 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     try{
       const value=await window.shiro.saveCredential({
         ...selected,Name:selected.Name.trim(),User:selected.User.trim()},baseRecord.current);
-      if(password||clearPassword)
-        await window.shiro.saveCredentialPassword(value.Id,clearPassword?'':password);
-      baseRecord.current=value;
+      let version=baseRecord.current?.PasswordVersion||'';
+      if(password||clearPassword){
+        if(version||syncPassword&&!clearPassword)version=await window.shiro.saveSyncedPassword('credential',value.Id,clearPassword?'':password,version,value);
+        else await window.shiro.saveCredentialPassword(value.Id,clearPassword?'':password);
+      }
+      baseRecord.current={...value,PasswordVersion:version};
       await onChange();
-      setSelected({...value,HasStoredPassword:clearPassword?false:
+      setSelected({...value,PasswordVersion:version,HasStoredPassword:clearPassword?false:
         !!password||value.HasStoredPassword});
       setPassword('');setClearPassword(false);setEditingExisting(true);
       setMessage('Poświadczenie zapisane.');
@@ -154,10 +158,12 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
               disabled={clearPassword}
               placeholder={selected.HasStoredPassword?'Zapisane — pozostaw puste, aby zachować':'Nowe hasło'}
               onChange={e=>setPassword(e.target.value)}/></label>
+          <label className="check-row"><input type="checkbox" checked={syncPassword||!!selected.PasswordVersion}
+            disabled={!!selected.PasswordVersion} onChange={e=>setSyncPassword(e.target.checked)}/> Synchronizuj hasło w sejfie (szyfrowanie E2EE)</label>
           {selected.HasStoredPassword&&<label className="check-row">
             <input type="checkbox" checked={clearPassword}
               onChange={e=>{setClearPassword(e.target.checked);setPassword('');}}/>
-            Usuń zapisane lokalnie hasło
+            Usuń zapisane hasło
           </label>}
           <div className="keychain-buttons">
             <button className="secondary-button danger-action" disabled={busy}
