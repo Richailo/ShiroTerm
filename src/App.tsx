@@ -583,7 +583,7 @@ export default function App(){
       try{
         const opened=await window.shiro.openWinBox(host.Id);
         if(!opened.launched){setWinBoxHelp(true);setNotice('MikroTik WinBox was not found. Set its path under Connections.');return;}
-        setNotice(opened.autoFill==='submitted'?'WinBox sign-in submitted for '+opened.target+'.':opened.autoFill==='unsupported'||opened.autoFill==='unverified'?'Secure AutoFill could not verify the WinBox login form. No automatic password transmission; complete sign-in manually.':opened.prefilled?'WinBox opened for '+opened.target+'. Complete sign-in in WinBox.':
+        setNotice(opened.autoFill==='submitted'?'WinBox sign-in submitted for '+opened.target+'.':opened.autoFill==='unsupported'||opened.autoFill==='unverified'?'Secure AutoFill could not confirm submission. Check the WinBox login window and complete sign-in manually.':opened.prefilled?'WinBox opened for '+opened.target+'. Complete sign-in in WinBox.':
           'WinBox opened. Enter '+opened.target+(opened.username?' and username '+opened.username:'')+' in its login window.');
       }catch(problem){setWinBoxHelp(true);setNotice(terminalInputError(problem));}
       return;
