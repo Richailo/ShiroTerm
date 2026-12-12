@@ -1,5 +1,6 @@
 'use strict';
-// Conservative three-way merge. Never auto-resolve concurrent edits to the same entry.
+// A connection's target and credentials form a single unit. Only merge
+// independent display fields and the automatic detection snapshot separately.
 const SECTIONS=['Sessions','Folders','Credentials','Macros'];
 const copy=value=>value===undefined?undefined:JSON.parse(JSON.stringify(value));
 function canonical(value){
@@ -20,6 +21,39 @@ function rowsMap(rows,label){
   }
   return result;
 }
+const metadata={
+  Sessions:['Name','Favorite','Notes','FolderId','Tags','PlatformOverride'],
+  Credentials:['Name','Notes'],
+  ConnectionPresets:['Name','Note']
+};
+const detection=['DetectedAt','DetectedPlatform','DetectedRole','DetectedVersion'];
+const without=(row,keys)=>Object.fromEntries(Object.entries(row).filter(([key])=>!keys.includes(key)));
+function reconcileRecord(base,local,remote,label){
+  const fields=metadata[label];
+  if(!base||!fields)return null;
+  if(!local||!remote){
+    // Polling a host must not resurrect it after deletion on the other device.
+    return label==='Sessions'&&equal(without(base,detection),without(local||remote,detection))?{value:undefined}:null;
+  }
+  const split=label==='Sessions'?[...fields,...detection]:fields;
+  const [before,left,right]=[base,local,remote].map(row=>without(row,split));
+  if(!equal(before,left)&&!equal(before,right)&&!equal(left,right))return null;
+  const value=copy(equal(before,left)?right:left);
+  for(const key of fields){
+    const changed=!equal(local[key],base[key]);
+    if(changed&&!equal(remote[key],base[key])&&!equal(local[key],remote[key]))return null;
+    const source=changed?local:remote;
+    if(Object.hasOwn(source,key))value[key]=copy(source[key]);
+  }
+  if(label==='Sessions'){
+    // Keep an entire detection result from one device, for this target only.
+    const candidates=[remote,local].filter(row=>
+      ['Protocol','Host','Port','SerialIdentity'].every(key=>equal(row[key],value[key])));
+    const latest=candidates.sort((a,b)=>(Date.parse(b.DetectedAt)||0)-(Date.parse(a.DetectedAt)||0))[0];
+    for(const key of detection)if(latest&&Object.hasOwn(latest,key))value[key]=copy(latest[key]);
+  }
+  return {value};
+}
 function mergeRecords(baseRows,localRows,remoteRows,label,conflicts,preference){
   const b=rowsMap(baseRows,label),l=rowsMap(localRows,label),r=rowsMap(remoteRows,label);
   const ids=new Set([...l.keys(),...r.keys(),...b.keys()]);
@@ -28,6 +62,11 @@ function mergeRecords(baseRows,localRows,remoteRows,label,conflicts,preference){
     const before=b.get(id),local=l.get(id),remote=r.get(id);
     const localChanged=!equal(before,local),remoteChanged=!equal(before,remote);
     if(localChanged && remoteChanged && !equal(local,remote)){
+      const resolution=reconcileRecord(before,local,remote,label);
+      if(resolution){
+        if(resolution.value!==undefined)picked.set(id,resolution.value);
+        continue;
+      }
       conflicts.push({section:label,id,
         name:String(local?.Name||remote?.Name||before?.Name||id).slice(0,128)});
       if(preference==='local'&&local!==undefined)picked.set(id,copy(local));

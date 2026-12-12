@@ -78,7 +78,12 @@ const {chromium}=require('playwright-core');
           saveCredential:async item=>item,removeCredential:async()=>true,
           saveCredentialPassword:async()=>true,
           savePassword:async()=>true,
-          saveWinBoxPassword:async(id,password)=>{window.__winboxPasswordSaved={id,matched:password==='fixture-winbox-password'};return 'fixture-version';},
+          saveWinBoxPassword:async(id,password)=>{
+            if(window.__failPasswordOnce){
+              window.__failPasswordOnce=false;
+              throw Error("Error invoking remote method 'winbox:save-password': Error: Storage unavailable");
+            }
+            window.__winboxPasswordSaved={id,matched:password==='fixture-winbox-password'};return 'fixture-version';},
           selectKey:async()=>'C:\\fixture\\authorized-client.key',
           openRdp:async id=>{
             window.__openedRdp=id;
@@ -895,6 +900,12 @@ const {chromium}=require('playwright-core');
       await inspector.locator('select').filter({has:page.locator('option[value="WINBOX"]')}).selectOption('WINBOX');
       await inspector.getByLabel('Password',{exact:true}).fill('fixture-winbox-password');
       await inspector.getByLabel('Save encrypted password and sync with my other devices').check();
+      await page.evaluate(()=>{window.__failPasswordOnce=true;});
+      await inspector.getByRole('button',{name:'Save',exact:true}).click();
+      await inspector.locator('.inline-error').filter({hasText:'Profile saved.'}).waitFor();
+      assert.equal(await inspector.locator('.inline-error').textContent(),'Profile saved. Password was not saved. Storage unavailable');
+      assert.equal(await inspector.getByLabel('Password',{exact:true}).inputValue(),'fixture-winbox-password');
+      await page.locator('.host-card').filter({hasText:'Production gateway'}).getByRole('img',{name:'MikroTik RouterOS'}).waitFor();
       await inspector.getByRole('button',{name:'Save',exact:true}).click();
       await page.waitForFunction(()=>window.__winboxPasswordSaved?.matched===true);
       assert.equal(await page.evaluate(()=>window.__winboxPasswordSaved.id),'test-0');

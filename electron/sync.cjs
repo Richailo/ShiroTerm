@@ -781,6 +781,13 @@ class SyncClient {
       // Keep the existing server theme on first contact instead of treating defaults as edits.
       const base=before||emptyProfile();
       const initialLocal=before||!remote.blob?local:{...local,ThemePreferences:theirs.ThemePreferences??null};
+      // An edit during GET invalidates the snapshot, including any apparent conflict.
+      const retryLocalEdit=()=>{
+        this.autoState='retrying';this.autoError='';this.autoConflicts=[];
+        this.retryAt=Date.now()+1000;
+        return {...this.status(),changedLocal:false};
+      };
+      if(!equal(local,this.snapshot(themePreferences)))return retryLocalEdit();
       const {merged,conflicts}=mergeProfiles(base,initialLocal,theirs);
       if(conflicts.length){
         this.autoConflicts=conflicts;this.autoState='conflict';
@@ -788,9 +795,6 @@ class SyncClient {
         this.lastConflictRevision=remote.revision;
         return {...this.status(),changedLocal:false};
       }
-      // The user may have edited a host while the server request was in flight.
-      if(!equal(local,this.snapshot(themePreferences)))
-        throw Error('Local profiles changed during sync. Retrying on next check.');
       const remoteNeedsWrite=!remote.blob||!equal(merged,theirs);
       const localNeedsApply=!equal(merged,local);
       // Validate before writing; prepare again at commit time to keep device-only settings.
@@ -799,7 +803,7 @@ class SyncClient {
       if(remoteNeedsWrite){
         await this.requireConnectionProtocol(merged);
         if(this.keyScope!==scope||this.token!==token)return this.status();
-        if(!equal(local,this.snapshot(themePreferences)))throw Error('Local profiles changed during sync. Retrying.');
+        if(!equal(local,this.snapshot(themePreferences)))return retryLocalEdit();
         this.store.bindKeySyncScope?.(scope);
         const saved=await this.request('PUT',this.snapshotPath,{
           expected_revision:remote.revision,blob:this.encrypt(merged)});

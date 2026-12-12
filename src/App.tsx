@@ -78,9 +78,9 @@ function Field({label,children}:{
 }){
   return <label className="field"><span>{label}</span>{children}</label>;
 }
-function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onConnect,onDeleted}:{
+function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onConnect,onDeleted,refreshProfiles}:{
   host:Host;folders:HostFolder[];credentials:Credential[];keys:import('./types').SshKey[];hosts:Host[];
-  onClose:()=>void;onSaved:(host:Host)=>void;
+  onClose:()=>void;onSaved:(host:Host)=>void;refreshProfiles:()=>Promise<void>;
   onConnect:(host:Host,password?:string,keyPassphrase?:string,jumpPassphrase?:string)=>void;
   onDeleted:(id:string)=>void;
 }){
@@ -93,7 +93,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
   const [secretNotice,setSecretNotice]=useState('');
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
-  const [newRecord]=useState(!hosts.some(row=>row.Id===host.Id));
+  const [newRecord,setNewRecord]=useState(!hosts.some(row=>row.Id===host.Id));
   const baseRecord=useRef<Host|null>(newRecord?null:{...host});
   const [defaults,setDefaults]=useState<LocalConnectionSettings|null>(null);
   useEffect(()=>{
@@ -114,6 +114,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
       setError('Enter a username or choose a Keychain credential.');return;
     }
     setSaving(true);setError('');
+    let savingPassword=false;
     try{
       const updated=await window.shiro.saveHost({...draft,Name:draft.Name.trim()||draft.Host.trim()},baseRecord.current);
       // Metadata is already committed even if the following secret write fails.
@@ -122,12 +123,15 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
       let sharedPasswordVersion=(writingPassword?draft:updated).PasswordVersion||'';
       baseRecord.current={...updated,PasswordVersion:sharedPasswordVersion,WinBoxPasswordVersion:passwordVersion};
       setDraft(baseRecord.current);
+      setNewRecord(false);
+      savingPassword=writingPassword;
       if(draft.Protocol==='WINBOX'&&remember&&password)
         passwordVersion=await window.shiro.saveWinBoxPassword(updated.Id,password,passwordVersion,updated);
       else if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password){
         if(syncPassword||sharedPasswordVersion)sharedPasswordVersion=await window.shiro.saveSyncedPassword('host',updated.Id,password,sharedPasswordVersion,updated);
         else await window.shiro.savePassword(updated.Id,password);
       }
+      savingPassword=false;
       const withSecret={...updated,PasswordVersion:sharedPasswordVersion,...(draft.Protocol==='WINBOX'?{WinBoxPasswordVersion:passwordVersion}:{}),
         HasStoredPassword:!!(updated.HasStoredPassword||
           (['SSH','SFTP','WINBOX'].includes(draft.Protocol)&&remember&&password))};
@@ -137,8 +141,12 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
       setDraft(withSecret);
       onSaved(withSecret);
       if(connect)onConnect(withSecret,...connectValues);
-    }catch(e){setError(e instanceof Error?e.message:String(e));}
-    finally{setSaving(false);}
+    }catch(e){
+      setError((savingPassword?'Profile saved. Password was not saved. ':'')+terminalInputError(e));
+      // Reopening must use the committed record even after a partial save.
+      // Keep the draft and its original secret version for a safe retry.
+      await refreshProfiles().catch(()=>{});
+    }finally{setSaving(false);}
   };
   const remove=async()=>{
     if(!await confirmAction('Delete this host from the vault?','Delete host','Delete'))return;
@@ -235,7 +243,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
             }}><Copy size={14}/> Copy saved password</button>
             {draft.HasStoredPassword&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
               if(!await confirmAction('Remove the saved password for this host?','Forget password','Remove'))return;
-              try{await window.shiro.forgetWinBoxPassword(draft.Id,draft.WinBoxPasswordVersion||'');setDraft(old=>({...old,HasStoredPassword:false,WinBoxPasswordVersion:''}));onSaved({...host,HasStoredPassword:false,WinBoxPasswordVersion:''});setSecretNotice('Host password removed from the synchronized vault.');}
+              try{await window.shiro.forgetWinBoxPassword(draft.Id,draft.WinBoxPasswordVersion||'');setDraft(old=>({...old,HasStoredPassword:false,WinBoxPasswordVersion:''}));onSaved({...(baseRecord.current||host),HasStoredPassword:false,WinBoxPasswordVersion:''});setSecretNotice('Host password removed from the synchronized vault.');}
               catch(problem){setError(terminalInputError(problem));}
             }}>Forget password</button>}
           </div>}
@@ -262,12 +270,14 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
           disabled={!!draft.PasswordVersion} onChange={e=>setSyncPassword(e.target.checked)}/> Sync password in this vault (end-to-end encrypted)</label>}
         {!draft.PasswordVersion&&draft.HasStoredPassword&&!newRecord&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
           if(!await confirmAction('Synchronize the existing local password in this encrypted vault?','Synchronize password','Synchronize'))return;
-          try{const version=await window.shiro.promoteLocalPassword('host',host.Id,host);onSaved({...host,PasswordVersion:version,HasStoredPassword:true});}
+          try{const saved=baseRecord.current||host;
+            const version=await window.shiro.promoteLocalPassword('host',saved.Id,saved);onSaved({...saved,PasswordVersion:version,HasStoredPassword:true});}
           catch(problem){setError(terminalInputError(problem));}
         }}>Sync existing saved password</button>}
         {!!draft.PasswordVersion&&draft.HasStoredPassword&&<button type="button" className="secondary-button" disabled={saving} onClick={async()=>{
           if(!await confirmAction('Remove this password from all synchronized devices?','Forget password','Remove'))return;
-          try{const version=await window.shiro.saveSyncedPassword('host',draft.Id,'',draft.PasswordVersion||'',host);onSaved({...host,HasStoredPassword:false,PasswordVersion:version});}
+          try{const saved=baseRecord.current||host;
+            const version=await window.shiro.saveSyncedPassword('host',draft.Id,'',draft.PasswordVersion||'',saved);onSaved({...saved,HasStoredPassword:false,PasswordVersion:version});}
           catch(problem){setError(terminalInputError(problem));}
         }}>Forget synchronized password</button>}
         <Field label="SSH key from Keychain">
@@ -684,7 +694,10 @@ export default function App(){
     if(values.username!==host.User||values.keyFile!==host.KeyFile||values.keyId!==(host.KeyId||'')){
       host={...await window.shiro.saveHost({
         ...host,User:values.username,KeyFile:values.keyFile,KeyId:values.keyId
-      },host),HasStoredPassword:host.HasStoredPassword};
+      },host),PasswordVersion:originalPasswordVersion};
+      const committed=host;
+      setAuthentication(current=>current===entry?{...entry,host:committed}:current);
+      setProfiles(old=>({...old,Sessions:old.Sessions.map(h=>h.Id===committed.Id?committed:h)}));
     }
     if(values.remember&&values.password){
       const version=values.syncPassword||originalPasswordVersion?await window.shiro.saveSyncedPassword('host',host.Id,values.password,originalPasswordVersion,host):'';
@@ -1023,7 +1036,7 @@ export default function App(){
             {selectedHost&&section==='hosts'&&inspectorOpen&&<HostInspector
               key={selectedHost.Id} host={selectedHost} folders={profiles.Folders}
               credentials={profiles.Credentials||[]} keys={profiles.SshKeys||[]} hosts={profiles.Sessions}
-              onClose={()=>setInspectorOpen(false)} onSaved={onSaved}
+              onClose={()=>setInspectorOpen(false)} onSaved={onSaved} refreshProfiles={refreshProfiles}
               onConnect={connect} onDeleted={onDeleted}/>}
           </aside>
         </div><div className="active-workspace" style={{display:activeTab==='hosts'?'none':'flex'}}>

@@ -73,6 +73,7 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       setError('Wpisz nazwę i użytkownika.');return;
     }
     setBusy(true);setError('');setMessage('');
+    let savingPassword=false;
     try{
       const value=await window.shiro.saveCredential({
         ...selected,Name:selected.Name.trim(),User:selected.User.trim()},baseRecord.current);
@@ -80,8 +81,10 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       baseRecord.current={...value,PasswordVersion:version};
       setSelected({...value,PasswordVersion:version});
       if(password||clearPassword){
+        savingPassword=true;
         if(version||syncPassword&&!clearPassword)version=await window.shiro.saveSyncedPassword('credential',value.Id,clearPassword?'':password,version,value);
         else await window.shiro.saveCredentialPassword(value.Id,clearPassword?'':password);
+        savingPassword=false;
       }
       baseRecord.current={...value,PasswordVersion:version};
       await onChange();
@@ -89,8 +92,12 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
         !!password||value.HasStoredPassword});
       setPassword('');setClearPassword(false);setEditingExisting(true);
       setMessage('Poświadczenie zapisane.');
-    }catch(error){setError(explain(error));}
-    finally{setBusy(false);}
+    }catch(error){
+      if(savingPassword){
+        setError('Dane wpisu zapisano. Nie udało się zmienić hasła. '+explain(error));
+        try{await onChange();setEditingExisting(true);}catch{/* Keep the draft open. */}
+      }else setError(explain(error));
+    }finally{setBusy(false);}
   };
   const remove=async()=>{
     if(!selected||!await confirmAction('Usunąć to poświadczenie i odłączyć je od hostów?'))return;

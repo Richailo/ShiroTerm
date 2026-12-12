@@ -1,3 +1,9 @@
+ShiroTerm 0.4.8 - Profile sync and password retries
+
+- Merge independent display edits and live host detection during background sync. Keep real conflicts visible and respect deletions when only detection changed.
+- Retry synchronization if a profile changes while the server is being queried.
+- Keep host and Keychain editors open after a password write fails. Refresh the list and distinguish the saved profile from the unsaved password.
+
 ShiroTerm 0.4.7 - Profile saves and Vaultwarden login
 
 - Reopen the current host after closing its editor. Preserve automatic detection and merge independent edits while protecting connection identities and concurrent password changes.
