@@ -335,8 +335,10 @@ protect against malware already running as the same user or a compromised WinBox
 
 Open **Keychain → Vaultwarden** and explicitly enable the integration. The
 preference is local to this desktop and the current Sync Server/account; it
-is off for new installations. Unlock Vaultwarden in the trusted Sync Server
-console, then refresh. Search, create, rename, update passwords and move
+is off for new installations. With Sync Server 0.3.5 or later, enter your
+approved HTTPS Vaultwarden address, email, master password and optional TOTP
+in Keychain. The trusted Sync Server receives the credentials over HTTPS.
+You can also unlock in its web console and refresh. Search, create, rename, update passwords and move
 personal login items to trash. Organization and master-password-reprompt
 items are read-only; protected items cannot be used for automatic password
 retrieval. Link a login to Keychain to use it for SSH/SFTP without copying its

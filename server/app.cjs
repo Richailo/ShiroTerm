@@ -182,7 +182,7 @@ async function createService({config,tls,now=()=>Math.floor(Date.now()/1000),vau
       const session=auth.authenticate(req),user=session.username;
       if(session.kind==='browser'&&method!=='GET')auth.csrf(req,session);
       limits.take('device:'+session.hash,300,60000);
-      if(route==='/v1/capabilities'&&method==='GET')return json(res,200,{syncProtocol:5,vaultManagement:1});
+      if(route==='/v1/capabilities'&&method==='GET')return json(res,200,{syncProtocol:5,vaultManagement:1,vaultConnect:1});
       if(route==='/v1/auth/logout'&&method==='POST'){
         await body();db.run('DELETE FROM sessions WHERE hash=?',session.hash);return json(res,200,{signedOut:true});
       }
@@ -201,6 +201,12 @@ async function createService({config,tls,now=()=>Math.floor(Date.now()/1000),vau
           return json(res,200,db.history(user,id,snapshot[3]===undefined?undefined:Number(snapshot[3])));
       }
       if(route==='/v1/vault/status'&&method==='GET')return json(res,200,vault.status(user));
+      if(route==='/v1/vault/connect'&&method==='POST'){
+        limited('vault-connect');
+        const input=await body();
+        if(typeof input.server!=='string')fail(400,'Enter the Vaultwarden HTTPS server address.');
+        return json(res,200,await vault.connect(user,input),{'Cache-Control':'no-store'});
+      }
       if(route==='/v1/vault/items'&&method==='GET')return json(res,200,await vault.items(user));
       if(method==='POST'){
         if(route==='/v1/vault/sync'){await body();return json(res,200,await vault.refresh(user));}

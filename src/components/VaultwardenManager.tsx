@@ -15,9 +15,15 @@ export default function VaultwardenManager({status,enabledPreference,loadError,i
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [message,setMessage]=useState('');
+  const [server,setServer]=useState('');
+  const [email,setEmail]=useState('');
+  const [masterPassword,setMasterPassword]=useState('');
+  const [code,setCode]=useState('');
   const mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const scope=status?.account||'';
+  useEffect(()=>{setServer(status?.server||'');},[status?.server]);
+  useEffect(()=>{setMasterPassword('');setCode('');},[enabledPreference,status?.connected,scope]);
   useEffect(()=>{setDraft(null);setQuery('');setError('');setMessage('');},[enabledPreference,status?.connected,scope]);
   const run=async(task:()=>Promise<void>)=>{
     if(busy)return;
@@ -36,6 +42,13 @@ export default function VaultwardenManager({status,enabledPreference,loadError,i
   const toggle=()=>void run(async()=>{
     if(!enabled&&!await confirmAction('Enable Vaultwarden via ShiroTerm Sync Server? The server can decrypt the unlocked vault. This is separate from ShiroTerm end-to-end encrypted profile sync.','Enable Vaultwarden','Enable'))return;
     await window.shiro.vaultSetEnabled(!enabled);setDraft(null);await refresh();
+  });
+  const connect=()=>void run(async()=>{
+    const input={server:server.trim(),email:email.trim(),password:masterPassword,code:code.trim()};
+    // Keep secrets only for the in-flight call; require re-entry after failure.
+    setMasterPassword('');setCode('');
+    await window.shiro.vaultConnect(input);
+    await refresh();setMessage('Vaultwarden connected.');
   });
   const save=()=>void run(async()=>{
     if(!draft||!editable||!draft.name.trim()||!draft.username.trim()||(!selected&&!draft.password))return;
@@ -70,7 +83,7 @@ export default function VaultwardenManager({status,enabledPreference,loadError,i
         onChange={toggle}/> Enable Vaultwarden integration</label>
       {enabledPreference===null&&<button className="secondary-button" disabled={busy} onClick={()=>void run(refresh)}><RefreshCw size={15}/> Retry status</button>}
       {loadError&&<div className="inline-error" role="alert">{loadError}</div>}
-      <p className="info-note">Off by default on each device and Sync account. Disabling here does not lock other devices. Unlock in the trusted Sync Server console. The server handles decrypted Vaultwarden credentials; this is not ShiroTerm E2EE storage.</p>
+      <p className="info-note">Off by default on each device and Sync account. Your trusted Sync Server handles Vaultwarden login and can read the unlocked vault. ShiroTerm does not save your master password.</p>
       {enabled&&<>
         <div className="keychain-vault-status">
           <ShieldCheck size={17}/><span>{connected?'Connected as '+scope:status===null?'Server status unavailable':status.configured?'Vault locked':'Vaultwarden is not configured on the server'}</span>
@@ -81,7 +94,21 @@ export default function VaultwardenManager({status,enabledPreference,loadError,i
             await window.shiro.vaultDisconnect();setDraft(null);await refresh();
           })}><Lock size={15}/> Lock</button>}
         </div>
-        {!connected&&<p className="info-note">Open Server console, unlock Vaultwarden there, then refresh. No master password is saved by this desktop.</p>}
+        {!connected&&<form className="keychain-fields" onSubmit={event=>{event.preventDefault();connect();}}>
+          <label>Vaultwarden server address<input type="url" required value={server} disabled={busy}
+            maxLength={2048} placeholder="https://vault.example.com" autoComplete="url"
+            onChange={event=>setServer(event.target.value)}/></label>
+          <label>Vaultwarden email<input type="email" required value={email} disabled={busy}
+            maxLength={254} autoComplete="username" onChange={event=>setEmail(event.target.value)}/></label>
+          <label>Master password<input type="password" required value={masterPassword} disabled={busy}
+            maxLength={1024} autoComplete="off" onChange={event=>setMasterPassword(event.target.value)}/></label>
+          <label>Authenticator code (optional)<input value={code} disabled={busy} maxLength={12}
+            inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6,12}"
+            onChange={event=>setCode(event.target.value)}/></label>
+          <button type="submit" className="primary-button" disabled={busy||!server.trim()||!email.trim()||!masterPassword}>
+            <Lock size={15}/>{busy?'Connecting…':'Connect to Vaultwarden'}</button>
+          <p className="info-note">Use a Vaultwarden address approved by your Sync Server administrator. Server console remains available for older servers.</p>
+        </form>}
       </>}
       {error&&<div role="alert" className="inline-error">{error}</div>}
       {message&&<div role="status" className="save-success">{message}</div>}

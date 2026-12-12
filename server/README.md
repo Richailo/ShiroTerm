@@ -178,7 +178,10 @@ server container:
 docker compose up -d
 ```
 
-Sign in to the ShiroTerm console, then connect Vaultwarden using your Vaultwarden
+To allow additional HTTPS origins, set `VAULTWARDEN_ALLOWED_URLS` to a comma-separated
+list before restarting the service. Only approved origins can be used.
+Sign in to the ShiroTerm console or use **Keychain → Vaultwarden** in Desktop
+0.4.7 or later. Connect through the trusted Sync Server using your Vaultwarden
 email and master password. Authenticator (TOTP) two-factor codes are supported.
 SSO, WebAuthn and organization item editing are not supported by this adapter.
 New-device verification rules on your Vaultwarden deployment may require an
@@ -311,7 +314,7 @@ infrastructure, credentials or external Vaultwarden account is used in CI.
 | `GET /v1/history`, `/v1/history/:revision` | Retained version metadata / envelope |
 | `GET, POST /v1/profile-vaults` | List / create account-private vaults |
 | `/v1/profile-vaults/:id/snapshot`, `/history` | Same versioned APIs scoped to a vault |
-| `/v1/vault/status`, `/items`, `/sync`, `/disconnect` | Optional Vaultwarden session and metadata |
+| `/v1/vault/status`, `/connect`, `/items`, `/sync`, `/disconnect` | Optional Vaultwarden session and metadata |
 | `/v1/vault/password`, `/item/create`, `/item/update` | Authorized login-secret operations |
 
 Desktop requests use `Authorization: Bearer <token>`. Snapshot writes require

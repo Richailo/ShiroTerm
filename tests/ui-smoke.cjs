@@ -54,7 +54,12 @@ const {chromium}=require('playwright-core');
           onSyncRestored:()=>()=>{},
           vaultEnabled:async()=>vwEnabled,
           vaultSetEnabled:async value=>{vwEnabled=value;return value;},
-          vaultStatus:async()=>{vwCalls++;return {enabled:vwEnabled,configured:true,connected:!vwLocked,account:'fixture@example.test'};},
+          vaultStatus:async()=>{vwCalls++;return {enabled:vwEnabled,configured:true,connected:!vwLocked,server:'https://vault.example.test',account:vwLocked?'':'fixture@example.test'};},
+          vaultConnect:async input=>{
+            window.__vaultLogin={server:input.server,email:input.email,hasPassword:input.password==='fixture-master',hasCode:input.code==='123456'};
+            if(input.password!=='fixture-master')throw Error('Incorrect fixture password');
+            vwLocked=false;return {connected:true};
+          },
           vaultItems:async()=>{vwCalls++;return {items:vwRows.map(row=>({...row}))};},
           vaultRefresh:async()=>({configured:true,connected:!vwLocked}),
           vaultDisconnect:async()=>{vwLocked=true;return {configured:true,connected:false};},
@@ -245,6 +250,9 @@ const {chromium}=require('playwright-core');
       await page.getByRole('menuitem',{name:/Edit host/}).click();
       assert.equal(await page.locator('.host-inspector.open').count(),1,
         'Context menu Edit must open Host Details');
+      const addressField=page.locator('.inspector-content').getByLabel('Hostname or IP',{exact:true});
+      const initialValue=await addressField.inputValue();
+      await addressField.fill('discarded.example.test');
       await page.getByRole('button',{name:'Close inspector'}).click();
       await page.waitForTimeout(300);
       assert.equal(await page.locator('.host-inspector.open').count(),0);
@@ -252,6 +260,7 @@ const {chromium}=require('playwright-core');
       await page.waitForTimeout(330);
       assert.equal(await page.locator('.host-inspector.open').count(),1,
         'Pencil must open host details');
+      assert.equal(await addressField.inputValue(),initialValue,'Reopen starts from the saved profile');
       await page.getByRole('button',{name:'Open themes sidebar'}).click();
       await page.getByRole('button',{name:'Theme Alpine Paper'}).click();
       await page.getByRole('button',{name:'Open themes sidebar'}).click();
@@ -377,8 +386,8 @@ const {chromium}=require('playwright-core');
       assert.ok(accordionOverflow<=2,'Expanded advanced form must not overflow');
       await page.getByRole('button',{name:'Close inspector'}).click();
       await page.waitForTimeout(75);
-      assert.equal(await page.locator('.inspector-content').count(),1,
-        'Inspector contents should remain during closing animation');
+      assert.equal(await page.locator('.inspector-content').count(),0,
+        'Closing an editor releases its stale draft and baseline');
       await page.locator('nav button.nav-link').filter({hasText:'Port Forwarding'}).click({timeout:3000});
       try{await page.getByRole('heading',{name:'Port Forwarding',exact:true}).waitFor({timeout:5000});}
       catch(e){console.log('UI_ERROR_STATE',JSON.stringify(errors),await page.locator('body').innerText().then(x=>x.slice(0,1400)));throw e;}
@@ -412,6 +421,22 @@ const {chromium}=require('playwright-core');
       await page.getByRole('button',{name:'Move to trash',exact:true}).click();
       await page.getByRole('dialog').getByRole('button',{name:'Move to trash',exact:true}).click();
       await page.getByRole('button',{name:/Fixture renamed login/}).waitFor({state:'detached'});
+      await page.getByRole('button',{name:'Lock',exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Continue',exact:true}).click();
+      await page.getByLabel('Vaultwarden server address').waitFor();
+      assert.equal(await page.getByLabel('Vaultwarden server address').inputValue(),'https://vault.example.test');
+      await page.getByLabel('Vaultwarden email').fill('fixture@example.test');
+      await page.getByLabel('Master password',{exact:true}).fill('wrong-fixture');
+      await page.getByRole('button',{name:'Connect to Vaultwarden',exact:true}).click();
+      await page.getByText('Incorrect fixture password',{exact:true}).waitFor();
+      assert.equal(await page.getByLabel('Master password',{exact:true}).inputValue(),'');
+      await page.getByLabel('Master password',{exact:true}).fill('fixture-master');
+      await page.getByLabel('Authenticator code (optional)').fill('123456');
+      await page.getByRole('button',{name:'Connect to Vaultwarden',exact:true}).click();
+      await page.getByRole('button',{name:/Lab SSH/}).waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.__vaultLogin),{
+        server:'https://vault.example.test',email:'fixture@example.test',hasPassword:true,hasCode:true
+      });
       await enableVault.click();
       await page.getByRole('button',{name:'Vaultwarden · Off',exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:/Lab SSH/}).count(),0);

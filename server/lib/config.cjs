@@ -23,6 +23,7 @@ function configFromEnv(env=process.env){
     browserHours:number(env,'BROWSER_SESSION_HOURS',12,1,48),
     historyLimit:number(env,'HISTORY_LIMIT',100,2,1000),
     vaultUrl:env.VAULTWARDEN_URL?origin(env.VAULTWARDEN_URL):'',
+    vaultAllowedUrls:(env.VAULTWARDEN_ALLOWED_URLS||'').split(',').map(value=>value.trim()).filter(Boolean).map(value=>origin(value)),
     vaultMinutes:number(env,'VAULT_UNLOCK_MINUTES',60,5,1440),
     bwPath:env.BW_PATH||'/usr/local/bin/bw',
     updateInbox:env.SHIROTERM_UPDATE_INBOX||'',

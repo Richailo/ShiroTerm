@@ -116,8 +116,12 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
     setSaving(true);setError('');
     try{
       const updated=await window.shiro.saveHost({...draft,Name:draft.Name.trim()||draft.Host.trim()},baseRecord.current);
-      let passwordVersion=draft.WinBoxPasswordVersion||'';
-      let sharedPasswordVersion=draft.PasswordVersion||'';
+      // Metadata is already committed even if the following secret write fails.
+      const writingPassword=remember&&!!password;
+      let passwordVersion=(writingPassword?draft:updated).WinBoxPasswordVersion||'';
+      let sharedPasswordVersion=(writingPassword?draft:updated).PasswordVersion||'';
+      baseRecord.current={...updated,PasswordVersion:sharedPasswordVersion,WinBoxPasswordVersion:passwordVersion};
+      setDraft(baseRecord.current);
       if(draft.Protocol==='WINBOX'&&remember&&password)
         passwordVersion=await window.shiro.saveWinBoxPassword(updated.Id,password,passwordVersion,updated);
       else if(['SSH','SFTP'].includes(draft.Protocol)&&remember&&password){
@@ -125,7 +129,7 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
         else await window.shiro.savePassword(updated.Id,password);
       }
       const withSecret={...updated,PasswordVersion:sharedPasswordVersion,...(draft.Protocol==='WINBOX'?{WinBoxPasswordVersion:passwordVersion}:{}),
-        HasStoredPassword:!!(draft.HasStoredPassword||
+        HasStoredPassword:!!(updated.HasStoredPassword||
           (['SSH','SFTP','WINBOX'].includes(draft.Protocol)&&remember&&password))};
       const connectValues=[password,keyPassphrase,jumpPassphrase] as const;
       setPassword('');setKeyPassphrase('');setJumpPassphrase('');
@@ -562,8 +566,7 @@ export default function App(){
     setHostMenu(null);
     try{
       const result=await window.shiro.saveHost({...host,Favorite:!host.Favorite},host);
-      setProfiles(old=>({...old,Sessions:old.Sessions.map(h=>h.Id===result.Id?{...result,
-        HasStoredPassword:host.HasStoredPassword,PasswordVersion:host.PasswordVersion,WinBoxPasswordVersion:host.WinBoxPasswordVersion}:h)}));
+      setProfiles(old=>({...old,Sessions:old.Sessions.map(h=>h.Id===result.Id?result:h)}));
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   };
   const deleteFromMenu=async(host:Host)=>{
@@ -1017,7 +1020,7 @@ export default function App(){
           <aside className={'host-inspector '+(inspectorOpen&&section==='hosts'?'open':'')}
             aria-hidden={!(inspectorOpen&&section==='hosts')}
             inert={!(inspectorOpen&&section==='hosts')}>
-            {selectedHost&&section==='hosts'&&<HostInspector
+            {selectedHost&&section==='hosts'&&inspectorOpen&&<HostInspector
               key={selectedHost.Id} host={selectedHost} folders={profiles.Folders}
               credentials={profiles.Credentials||[]} keys={profiles.SshKeys||[]} hosts={profiles.Sessions}
               onClose={()=>setInspectorOpen(false)} onSaved={onSaved}

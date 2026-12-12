@@ -1,6 +1,9 @@
 'use strict';
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
-const invoke=(name,...args)=>ipcRenderer.invoke(name,...args);
+const invoke=(name,...args)=>ipcRenderer.invoke(name,...args).catch(error=>{
+  // Electron prepends its transport details to user-facing validation errors.
+  throw new Error(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/,''));
+});
 const history=new Map();
 ipcRenderer.on('ssh:event',(_event,payload)=>{
   if(!payload || typeof payload.sessionId!=='string')return;
@@ -88,6 +91,7 @@ contextBridge.exposeInMainWorld('shiro',{
   vaultSetEnabled:enabled=>invoke('vault:set-enabled',enabled),
   vaultDeleteItem:input=>invoke('vault:delete',input),
   vaultStatus:()=>invoke('vault:status'),
+  vaultConnect:input=>invoke('vault:connect',input),
   vaultRefresh:()=>invoke('vault:refresh'),
   vaultItems:()=>invoke('vault:items'),
   vaultDisconnect:()=>invoke('vault:disconnect'),

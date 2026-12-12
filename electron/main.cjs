@@ -92,6 +92,7 @@ app.whenReady().then(()=>{
   ipcMain.handle('vault:set-enabled',(_event,enabled)=>sync.setVaultEnabled(enabled));
   ipcMain.handle('vault:delete',(_event,input)=>sync.vaultDeleteItem(input));
   ipcMain.handle('vault:status',()=>sync.vaultStatus());
+  ipcMain.handle('vault:connect',(_event,input)=>sync.vaultConnect(input));
   ipcMain.handle('vault:refresh',()=>sync.vaultSync());
   ipcMain.handle('vault:items',()=>sync.vaultItems());
   ipcMain.handle('vault:disconnect',()=>sync.vaultDisconnect());

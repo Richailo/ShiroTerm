@@ -321,7 +321,7 @@ class SyncClient {
     if(body && Buffer.byteLength(body)>1900000)throw Error('Sync payload is too large');
     return new Promise((resolve,reject)=>{
       const req=https.request(uri,{
-        method,...secureOptions,timeout:12000,
+          method,...secureOptions,timeout:resource==='/v1/vault/connect'?120000:12000,
         headers:{'Accept':'application/json',
           ...(body?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}:{}),
           ...(token?{'Authorization':'Bearer '+token}:{})}
@@ -591,9 +591,11 @@ class SyncClient {
     this.vaultOperations=(this.vaultOperations||0)+1;
     try{
       const sameAccount=()=>this.token===token&&this.user===user&&this.endpoint===endpoint&&this.restoreEpoch===epoch&&this.vaultEnabled();
-      if(resource==='/v1/vault/password'){
+        if(resource==='/v1/vault/password'||resource==='/v1/vault/connect'){
         const capabilities=await this.request('GET','/v1/capabilities');
         if(capabilities.vaultManagement!==1)throw Error('Upgrade ShiroTerm Sync Server to retrieve Vaultwarden passwords safely.');
+          if(resource==='/v1/vault/connect'&&capabilities.vaultConnect!==1)
+            throw Error('Upgrade ShiroTerm Sync Server to 0.3.5 or later to log in here, or use Server console.');
         if(!sameAccount())throw Error('The active Vaultwarden account changed. Reopen the vault.');
       }
       const result=await this.request(method,resource,payload);
@@ -607,6 +609,16 @@ class SyncClient {
     return {...await this.vaultRequest('GET','/v1/vault/status'),enabled:true};
   }
   async vaultSync(){return this.vaultRequest('POST','/v1/vault/sync',{});}
+  async vaultConnect(input){
+    if(!input||typeof input.email!=='string'||!input.email.trim()||input.email.length>254||
+       typeof input.password!=='string'||!input.password||input.password.length>1024||
+       (input.code!==undefined&&(typeof input.code!=='string'||!/^([0-9]{6,12})?$/.test(input.code))))
+      throw Error('Enter your Vaultwarden email, master password and optional authenticator code.');
+    const server=serverOrigin(input.server);
+    return this.vaultRequest('POST','/v1/vault/connect',{
+      server,email:input.email.trim(),password:input.password,code:input.code||''
+    });
+  }
   async vaultItems(){return this.vaultRequest('GET','/v1/vault/items');}
   async vaultDisconnect(){return this.vaultRequest('POST','/v1/vault/disconnect',{});}
   async vaultPassword(itemId,expectedUsername){if(typeof expectedUsername!=='string'||!expectedUsername)throw Error('A linked Vaultwarden username is required.');const response=await this.vaultRequest('POST','/v1/vault/password',{itemId,expectedUsername});return response.password;}

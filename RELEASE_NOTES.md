@@ -1,3 +1,8 @@
+ShiroTerm 0.4.7 - Profile saves and Vaultwarden login
+
+- Reopen the current host after closing its editor. Preserve automatic detection and merge independent edits while protecting connection identities and concurrent password changes.
+- Log in from Keychain → Vaultwarden with an approved HTTPS address, email, master password and optional TOTP. Requires trusted Sync Server 0.3.5 for desktop login. The web console remains available.
+
 ShiroTerm 0.4.6 — Optional Vaultwarden manager
 
 - A dedicated Keychain → Vaultwarden tab, disabled by default per device and Sync account.

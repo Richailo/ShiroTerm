@@ -76,7 +76,9 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
     try{
       const value=await window.shiro.saveCredential({
         ...selected,Name:selected.Name.trim(),User:selected.User.trim()},baseRecord.current);
-      let version=baseRecord.current?.PasswordVersion||'';
+      let version=(password||clearPassword?baseRecord.current:value)?.PasswordVersion||'';
+      baseRecord.current={...value,PasswordVersion:version};
+      setSelected({...value,PasswordVersion:version});
       if(password||clearPassword){
         if(version||syncPassword&&!clearPassword)version=await window.shiro.saveSyncedPassword('credential',value.Id,clearPassword?'':password,version,value);
         else await window.shiro.saveCredentialPassword(value.Id,clearPassword?'':password);

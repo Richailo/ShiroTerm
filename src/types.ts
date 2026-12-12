@@ -128,6 +128,7 @@ export interface ShiroBridge {
   vaultSetEnabled(enabled:boolean):Promise<boolean>;
   vaultDeleteItem(input:{itemId:string;expectedRevision:string}):Promise<{deleted:boolean;id:string}>;
   vaultStatus():Promise<VaultServerStatus>;
+  vaultConnect(input:{server:string;email:string;password:string;code?:string}):Promise<VaultServerStatus>;
   vaultRefresh():Promise<VaultServerStatus>;
   vaultItems():Promise<{items:VaultServerItem[]}>;
   vaultDisconnect():Promise<VaultServerStatus>;

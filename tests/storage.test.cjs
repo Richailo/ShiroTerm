@@ -152,3 +152,46 @@ test('stale host, credential and snippet editors cannot silently overwrite incom
   assert.equal(current.Credentials[0].Name,'Remote');
   assert.equal(current.Macros[0].Name,'Remote');
 });
+
+test('host editor tolerates detection and rebases independent edits without losing live metadata',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiro-editor-rebase-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,'profiles-v2.json'),JSON.stringify({Sessions:[],Folders:[],Credentials:[],Macros:[]}));
+  const store=new Store(dir);
+  const base=store.saveHost({Id:'host',Host:'example.test',Name:'Initial'},null);
+  store.saveHostDetection('host',{platform:'linux',role:'server',version:'1'});
+  store.saveHost({...base,Favorite:true});
+  const saved=store.saveHost({...base,Name:'Renamed'},base);
+  assert.equal(saved.Name,'Renamed');assert.equal(saved.Favorite,true);
+  assert.equal(saved.DetectedPlatform,'linux');assert.ok(saved.DetectedAt);
+  assert.equal(saved.PasswordVersion,'');assert.equal(saved.LocalVaultId,'personal');
+  // Identical edits are idempotent, including retries after a separate password failure.
+  assert.equal(store.saveHost({...base,Name:'Renamed'},base).Name,'Renamed');
+  assert.throws(()=>store.saveHost({...base,Name:'Conflict'},base),/changed on another device/);
+  store.removeHost('host',saved);
+  assert.throws(()=>store.saveHost({...saved,Notes:'Cannot resurrect'},saved),/changed on another device/);
+  store.saveHost(base,null);
+  assert.throws(()=>store.saveHost(base,null),/changed on another device/);
+});
+
+test('credentials, snippets and serial presets keep independent concurrent edits',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiro-editor-records-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,'profiles-v2.json'),JSON.stringify({Sessions:[],Folders:[],Credentials:[],Macros:[]}));
+  const store=new Store(dir);
+  const cred=store.saveCredential({Id:'cred',Name:'Initial',User:'root'},null);
+  store.saveCredential({...cred,Notes:'Remote note'});
+  assert.equal(store.saveCredential({...cred,Name:'Local name'},cred).Notes,'Remote note');
+  store.saveCredential({...cred,User:'someone-else'});
+  assert.throws(()=>store.saveCredential({...cred,Notes:'Local'},cred),/connection identity/);
+  const host=store.saveHost({Id:'server',Host:'one.example.test',User:'alice'},null);
+  store.saveHost({...host,Host:'two.example.test'});
+  assert.throws(()=>store.saveHost({...host,User:'bob'},host),/connection identity/);
+  assert.equal(store.list().Sessions[0].User,'alice');
+  const snippet=store.saveSnippet({Id:'snippet',Name:'Initial',Command:'echo ok'},null);
+  store.saveSnippet({...snippet,Command:'echo remote'});
+  assert.equal(store.saveSnippet({...snippet,Name:'Local name'},snippet).Command,'echo remote');
+  const preset=store.saveConnectionPreset({Id:'custom',Name:'Initial',Serial:{}},null);
+  store.saveConnectionPreset({...preset,Note:'Remote note'});
+  assert.equal(store.saveConnectionPreset({...preset,Name:'Local name'},preset).Note,'Remote note');
+});

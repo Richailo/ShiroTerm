@@ -42,7 +42,7 @@ test('Vaultwarden access is routed through ShiroTerm Server, never a local CLI',
   assert.equal(calls.length,0);
   await client.setVaultEnabled(true);
   await client.vaultStatus();
-  assert.equal(client.vaultConnect,undefined,'Vaultwarden login must be browser-only');
+  assert.equal(typeof client.vaultConnect,'function','Desktop login is available through the trusted server');
   await client.vaultSync();
   await client.vaultItems();
   assert.equal(await client.vaultPassword('id-placeholder','admin'),'runtime-only-secret');

@@ -3,6 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {fail,text}=require('./errors.cjs');
+const {origin}=require('./config.cjs');
 const itemId=value=>{
   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value||''))
     fail(400,'Invalid Vaultwarden item identifier');
@@ -13,7 +14,7 @@ const metadata=item=>({id:item.id,name:item.name||'',username:item.login?.userna
 class Vaultwarden {
   constructor(config,{run=spawn,now=()=>Math.floor(Date.now()/1000)}={}){
     this.config=config;this.run=run;this.now=now;
-    this.available=!!config.vaultUrl&&(run!==spawn||fs.existsSync(config.bwPath));
+    this.available=!!(config.vaultUrl||config.vaultAllowedUrls?.length)&&(run!==spawn||fs.existsSync(config.bwPath));
     this.sessions=new Map();this.busy=new Set();
   }
   active(user){
@@ -23,7 +24,7 @@ class Vaultwarden {
   }
   status(user){
     const session=this.active(user);
-    return {configured:this.available,connected:!!session,server:this.config.vaultUrl,
+    return {configured:this.available,connected:!!session,server:session?.server||this.config.vaultUrl||this.config.vaultAllowedUrls?.[0]||'',
       account:session?.email||'',lastSync:session?.lastSync||0,lastAttempt:session?.lastAttempt||0,
       lastError:session?.lastError||'',expiresInSeconds:session?session.expires-this.now():0,
       itemCount:session?.items.length||0,syncIntervalSeconds:300};
@@ -72,18 +73,25 @@ class Vaultwarden {
   json(value){try{return JSON.parse(value);}catch{fail(502,'Invalid Vaultwarden CLI response');}}
   async connect(user,input){
     return this.locked(user,async()=>{
+      // Only administrator-approved destinations may receive vault credentials.
+      let server;
+      try{server=origin(input?.server===undefined?(this.config.vaultUrl||this.config.vaultAllowedUrls?.[0]):input.server);}
+      catch{fail(400,'Enter a valid HTTPS Vaultwarden server address without a path.');}
+      const allowed=[this.config.vaultUrl,...(this.config.vaultAllowedUrls||[])];
+      if(!allowed.includes(server))fail(400,'This Vaultwarden address is not allowed by the Sync Server. Ask its administrator to add it to VAULTWARDEN_ALLOWED_URLS.');
       const email=text(typeof input?.email==='string'?input.email.trim():input?.email,3,254,'Vaultwarden email');
+      if(!/^[^-\s@][^\s@]*@[^\s@]+$/.test(email))fail(400,'Enter a valid Vaultwarden email address.');
       const password=text(input?.password,1,1024,'Vaultwarden master password');
       const code=input?.code?text(input.code,6,12,'two-factor code'):'';
       if(code&&!/^[0-9]+$/.test(code))fail(400,'Use an authenticator (TOTP) code');
       this.sessions.delete(user);
       // Each ShiroTerm account has a separate encrypted CLI cache and session.
       try{await this.command(user,['logout']);}catch{}
-      await this.command(user,['config','server',this.config.vaultUrl]);
+      await this.command(user,['config','server',server]);
       const key=await this.command(user,['login',email,'--passwordenv','SHIROTERM_VAULT_PASSWORD','--raw',
         ...(code?['--method','0','--code',code]:[])],{password,timeout:45000});
       if(!/^[A-Za-z0-9+/=_-]{32,256}$/.test(key))fail(502,'Vaultwarden did not return an unlocked session');
-      this.sessions.set(user,{email,key,expires:this.now()+this.config.vaultMinutes*60,
+      this.sessions.set(user,{email,key,server,expires:this.now()+this.config.vaultMinutes*60,
         lastSync:0,lastAttempt:0,lastError:'',items:[]});
       try{await this.refreshUnlocked(user);}catch(error){this.sessions.delete(user);throw error;}
       return this.status(user);
