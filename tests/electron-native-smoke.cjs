@@ -85,6 +85,10 @@ const {createSftpFixture}=require('./helpers/sftp-fixture.cjs');
     const profiles=await page.evaluate(()=>window.shiro.profiles());
     assert.equal(profiles.Sessions.length,1);
     assert.equal(profiles.Sessions[0].HasStoredPassword,false);
+    // Headless Linux may expose Chromium's insecure basic_text fallback.
+    // Require both writes to fail closed there, and to persist on a real keyring.
+    const noKeyring=process.platform==='linux'&&await app.evaluate(({safeStorage})=>
+      !safeStorage.isEncryptionAvailable()||safeStorage.getSelectedStorageBackend?.()==='basic_text');
     const localSaves=await page.evaluate(async()=>{
       const api=window.shiro;
       const host=await api.saveHost({Id:'local-test',Host:'original.test',Protocol:'SSH',User:'fixture'},null);
@@ -95,16 +99,21 @@ const {createSftpFixture}=require('./helpers/sftp-fixture.cjs');
         api.savePassword(host.Id,'fixture-only',host),
         api.saveCredentialPassword(cred.Id,'fixture-only',cred)
       ]);
-      await api.savePassword(moved.Id,'fixture-only',moved);
-      await api.saveCredentialPassword(renamed.Id,'fixture-only',renamed);
+      const current=await Promise.allSettled([
+        api.savePassword(moved.Id,'fixture-only',moved),
+        api.saveCredentialPassword(renamed.Id,'fixture-only',renamed)
+      ]);
       const saved=await api.profiles();
       await api.removeHost(moved.Id,moved);
       await api.removeCredential(renamed.Id,renamed);
       return {stale:stale.map(r=>r.status==='rejected'&&/changed/.test(r.reason.message)),
+        writes:current.map(r=>r.status==='fulfilled'?'saved':
+          /Secure credential storage unavailable/.test(r.reason.message)?'blocked':'unexpected error'),
         host:saved.Sessions.find(h=>h.Id===moved.Id)?.HasStoredPassword,
         credential:saved.Credentials.find(c=>c.Id===renamed.Id)?.HasStoredPassword};
     });
-    assert.deepEqual(localSaves,{stale:[true,true],host:true,credential:true});
+    assert.deepEqual(localSaves,{stale:[true,true],writes:noKeyring?['blocked','blocked']:['saved','saved'],
+      host:!noKeyring,credential:!noKeyring});
     console.log('ELECTRON_LOCAL_PASSWORD_CHECKS_PASS=true');
     await page.locator('.host-card').first().dblclick();
     await page.getByRole('form',{name:'SSH authentication'}).waitFor();
