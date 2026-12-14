@@ -73,3 +73,26 @@ test('A pending operation prevents concurrent opt-out and discards results after
     assert.equal(f.client.vaultEnabled(),false);
   }finally{f.close();}
 });
+
+test('Desktop login checks opt-in and server capability and persists no secrets by default',async()=>{
+  const f=fixture();
+  const input={server:'https://vault.example.test/',email:'fixture@example.test',password:'fixture-master',code:'123456'};
+  try{
+    await assert.rejects(f.client.vaultConnect(input),/Enable Vaultwarden integration/);
+    assert.equal(f.calls.length,0);
+    await f.client.setVaultEnabled(true);
+    await assert.rejects(f.client.vaultConnect(input),/Upgrade/);
+    assert.ok(!f.calls.some(c=>c.route==='/v1/vault/connect'));
+    f.setCapabilities({vaultManagement:1,vaultConnect:1});
+    await f.client.vaultConnect(input);
+    assert.deepEqual(f.calls.at(-1),{method:'POST',route:'/v1/vault/connect',payload:{...input,server:'https://vault.example.test'}});
+    for(const name of fs.readdirSync(f.dir))assert.ok(!fs.readFileSync(path.join(f.dir,name),'utf8').includes(input.password));
+    await assert.rejects(f.client.vaultConnect({...input,server:'http://vault.example.test'}),/HTTPS/);
+    await assert.rejects(f.client.vaultConnect({...input,code:'not-a-code'}),/authenticator/);
+    const request=f.client.request;
+    f.client.request=async(...args)=>{const result=await request(...args);if(args[1]==='/v1/capabilities')f.client.user='other';return result;};
+    const count=f.calls.filter(c=>c.route==='/v1/vault/connect').length;
+    await assert.rejects(f.client.vaultConnect(input),/account changed/);
+    assert.equal(f.calls.filter(c=>c.route==='/v1/vault/connect').length,count);
+  }finally{f.close();}
+});

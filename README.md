@@ -335,8 +335,19 @@ protect against malware already running as the same user or a compromised WinBox
 
 Open **Keychain → Vaultwarden** and explicitly enable the integration. The
 preference is local to this desktop and the current Sync Server/account; it
-is off for new installations. Unlock Vaultwarden in the trusted Sync Server
-console, then refresh. Search, create, rename, update passwords and move
+is off for new installations. With Sync Server 0.3.5 or later, enter your
+approved HTTPS Vaultwarden address, email, master password and optional TOTP
+in Keychain. The trusted Sync Server receives the credentials over HTTPS.
+Starting with Desktop 0.4.11, unlock **Personal**, enable automatic sync and select
+**Sync address, email and master password in Personal (E2EE)** before connecting.
+The desktop saves one login after successful authentication. The login is encrypted
+with the Personal passphrase and bound to the Sync Server URL and account.
+Use the same URL and version 0.4.11 or later on all devices. Enable the integration
+separately on each device. A saved login requires an explicit connection and any
+fresh 2FA code. **Forget saved login** removes it on the next sync. Older encrypted
+revisions may still contain it. **Lock** ends the server session and keeps the login.
+Anyone who can unlock Personal can use the saved login.
+You can also unlock in its web console and refresh. Search, create, rename, update passwords and move
 personal login items to trash. Organization and master-password-reprompt
 items are read-only; protected items cannot be used for automatic password
 retrieval. Link a login to Keychain to use it for SSH/SFTP without copying its

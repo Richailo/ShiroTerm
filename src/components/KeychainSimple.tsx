@@ -1,6 +1,6 @@
 import {confirmAction} from '../dialogs';
 import {useEffect,useRef,useState} from 'react';
-import {Check,KeyRound,Plus,Save,ShieldCheck,Trash2} from 'lucide-react';
+import {Check,KeyRound,Plus,Save,ShieldCheck,Terminal,Trash2} from 'lucide-react';
 import type {Credential,Host,Session,SshKey,VaultServerItem,VaultServerStatus} from '../types';
 import SshKeys from './SshKeys';
 import VaultwardenManager from './VaultwardenManager';
@@ -73,13 +73,18 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       setError('Wpisz nazwę i użytkownika.');return;
     }
     setBusy(true);setError('');setMessage('');
+    let savingPassword=false;
     try{
       const value=await window.shiro.saveCredential({
         ...selected,Name:selected.Name.trim(),User:selected.User.trim()},baseRecord.current);
-      let version=baseRecord.current?.PasswordVersion||'';
+      let version=(password||clearPassword?baseRecord.current:value)?.PasswordVersion||'';
+      baseRecord.current={...value,PasswordVersion:version};
+      setSelected({...value,PasswordVersion:version});
       if(password||clearPassword){
+        savingPassword=true;
         if(version||syncPassword&&!clearPassword)version=await window.shiro.saveSyncedPassword('credential',value.Id,clearPassword?'':password,version,value);
-        else await window.shiro.saveCredentialPassword(value.Id,clearPassword?'':password);
+        else await window.shiro.saveCredentialPassword(value.Id,clearPassword?'':password,value);
+        savingPassword=false;
       }
       baseRecord.current={...value,PasswordVersion:version};
       await onChange();
@@ -87,8 +92,12 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
         !!password||value.HasStoredPassword});
       setPassword('');setClearPassword(false);setEditingExisting(true);
       setMessage('Poświadczenie zapisane.');
-    }catch(error){setError(explain(error));}
-    finally{setBusy(false);}
+    }catch(error){
+      if(savingPassword){
+        setError('Dane wpisu zapisano. Nie udało się zmienić hasła. '+explain(error));
+        try{await onChange();setEditingExisting(true);}catch{/* Keep the draft open. */}
+      }else setError(explain(error));
+    }finally{setBusy(false);}
   };
   const remove=async()=>{
     if(!selected||!await confirmAction('Usunąć to poświadczenie i odłączyć je od hostów?'))return;
@@ -108,9 +117,9 @@ export default function KeychainSimple({items,keys,hosts,sessions,onChange}:{
       {tab==='credentials'&&<button className="primary-button" onClick={create}><Plus size={16}/> Dodaj</button>}
     </header>
     <div className="keychain-tabs" aria-label="Keychain sections">
-      <button className="secondary-button" aria-pressed={tab==='credentials'} onClick={()=>setTab('credentials')}>Poświadczenia</button>
-      <button className="secondary-button" aria-pressed={tab==='ssh'} onClick={()=>setTab('ssh')}>SSH Keys</button>
-      <button className="secondary-button" aria-pressed={tab==='vaultwarden'} onClick={()=>{setTab('vaultwarden');void refreshVault().catch(()=>{});}}>Vaultwarden{vaultEnabled?'':' · Off'}</button>
+      <button className="secondary-button" aria-pressed={tab==='credentials'} onClick={()=>setTab('credentials')}><KeyRound size={15}/> Credentials</button>
+      <button className="secondary-button" aria-pressed={tab==='ssh'} onClick={()=>setTab('ssh')}><Terminal size={15}/> SSH Keys</button>
+      <button className="secondary-button" aria-pressed={tab==='vaultwarden'} onClick={()=>{setTab('vaultwarden');void refreshVault().catch(()=>{});}}><ShieldCheck size={15}/> Vaultwarden{vaultEnabled?'':' · Off'}</button>
     </div>
     {tab==='vaultwarden'?<VaultwardenManager status={vaultStatus} enabledPreference={vaultEnabled} loadError={vaultLoadError} items={vaultItems} credentials={items} refresh={()=>refreshVault()} onChange={onChange}/>:tab==='ssh'?<SshKeys keys={keys} hosts={hosts} sessions={sessions} onChange={onChange}/>:<div className="keychain-workspace">
       <aside className="keychain-list">

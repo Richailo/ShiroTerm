@@ -1,3 +1,43 @@
+ShiroTerm 0.4.13 - Vaultwarden sign-in and Keychain
+
+- Connect from Keychain with ShiroTerm Sync Server 0.3.5 or later. The server receives the master password at sign-in and can read the unlocked vault.
+- Use the separate Personal sync switch to opt in to encrypted login sync. Changing the server or account clears the typed password, one-time code and sync choice.
+- Paste grouped authenticator codes. Refresh and console actions no longer show an incorrect sign-in progress label.
+- Navigate the redesigned tabs and responsive form with a keyboard or mouse.
+
+ShiroTerm 0.4.12 - Desktop Vaultwarden form
+
+- Center the sign-in form, separate the sync option and group the status and connection controls. Keep the form scrollable on compact windows.
+
+ShiroTerm 0.4.11 - Optional Vaultwarden login sync
+
+- Save the Vaultwarden address, email and master password after successful sign-in with Personal unlocked and automatic sync enabled.
+- Reuse the saved login only for its original server and email. Enter a fresh authenticator code when required.
+- Forget the saved login across synced devices independently of locking the Vaultwarden session.
+
+ShiroTerm 0.4.10 - Responsive desktop layout
+
+- Dock Themes and Snippets beside the workspace. Keep the host editor open with its draft intact when the host list needs to make room.
+- Space the Vaultwarden settings, login form and entries consistently. Allow scrolling on short windows and wrap actions on narrow panels.
+- Align serial fields, host controls and sidebar menus in compact layouts.
+
+ShiroTerm 0.4.9 - Profile save retries and SSH detection
+
+- Check the current vault and record before saving a local password from the host editor, authentication prompt or Keychain.
+- Keep the previous local password, snippet and detected system in memory when writing the file fails.
+- Clear automatic detection when the destination or SSH gateway changes. Ignore late results from the previous route and preserve the manual icon.
+
+ShiroTerm 0.4.8 - Profile sync and password retries
+
+- Merge independent display edits and live host detection during background sync. Keep real conflicts visible and respect deletions when only detection changed.
+- Retry synchronization if a profile changes while the server is being queried.
+- Keep host and Keychain editors open after a password write fails. Refresh the list and distinguish the saved profile from the unsaved password.
+
+ShiroTerm 0.4.7 - Profile saves and Vaultwarden login
+
+- Reopen the current host after closing its editor. Preserve automatic detection and merge independent edits while protecting connection identities and concurrent password changes.
+- Log in from Keychain → Vaultwarden with an approved HTTPS address, email, master password and optional TOTP. Requires trusted Sync Server 0.3.5 for desktop login. The web console remains available.
+
 ShiroTerm 0.4.6 — Optional Vaultwarden manager
 
 - A dedicated Keychain → Vaultwarden tab, disabled by default per device and Sync account.

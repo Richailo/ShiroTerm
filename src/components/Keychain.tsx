@@ -73,7 +73,7 @@ export default function Keychain({items,onChange}:{
     setBusy(true);setError('');setSaved(false);
     try{
       const result=await window.shiro.saveCredential({...selected,Name:selected.Name.trim(),User:selected.User.trim()});
-      if(password||clearPassword)await window.shiro.saveCredentialPassword(result.Id,clearPassword?'':password);
+      if(password||clearPassword)await window.shiro.saveCredentialPassword(result.Id,clearPassword?'':password,result);
       await onChange();
       setSelected({...result,HasStoredPassword:clearPassword?false:!!password||result.HasStoredPassword});
       setPassword('');setClearPassword(false);setSaved(true);

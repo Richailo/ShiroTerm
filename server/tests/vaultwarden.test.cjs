@@ -117,6 +117,10 @@ test('authenticated desktop Vaultwarden management routes expose metadata, enfor
   try{
     const browser=await login(f);
     const credentials={email:'fixture@example.test',password:'fixture-master'};
+    const rejected=await f.request('/console/api/vault/connect',{headers:browser.headers,
+      body:{...credentials,server:'https://unapproved.example.test'}});
+    assert.equal(rejected.status,400);
+    assert.equal(fake.calls.length,0);
     assert.equal((await f.request('/console/api/vault/connect',{headers:browser.headers,body:credentials})).status,200);
     const desktop=await f.request('/v1/auth/login',{body:{username:'admin',password:ADMIN_PASSWORD}});
     assert.equal(desktop.status,200);
@@ -144,5 +148,32 @@ test('authenticated desktop Vaultwarden management routes expose metadata, enfor
     assert.ok(fake.items.get(created.body.id).deletedDate);
     assert.equal((await request('/v1/vault/disconnect',{})).status,200);
     assert.equal((await request('/v1/vault/items')).status,423);
+  }finally{await f.close();fake.close();}
+});
+
+test('desktop login authenticates, validates allowed HTTPS address before CLI and supports TOTP',async()=>{
+  const fake=fixture();
+  const {fixture:serverFixture,login,ADMIN_PASSWORD}=require('./helpers.cjs');
+  const f=await serverFixture({service:{vaultFactory:()=>fake.vault}});
+  const input={server:'https://vault.example.test/',email:'fixture@example.test',password:'fixture-master',code:'123456'};
+  try{
+    assert.equal((await f.request('/v1/vault/connect',{body:input})).status,401);
+    const browser=await login(f);
+    assert.equal((await f.request('/v1/vault/connect',{headers:{Cookie:browser.cookie},body:input})).status,403);
+    const desktop=await f.request('/v1/auth/login',{body:{username:'admin',password:ADMIN_PASSWORD}});
+    const headers={Authorization:'Bearer '+desktop.body.token};
+    assert.equal((await f.request('/v1/capabilities',{headers})).body.vaultConnect,1);
+    for(const server of ['http://vault.example.test','https://other.example.test','https://vault.example.test/path','https://user:pass@vault.example.test']){
+      assert.equal((await f.request('/v1/vault/connect',{headers,body:{...input,server}})).status,400);
+    }
+    assert.equal(fake.calls.length,0);
+    const result=await f.request('/v1/vault/connect',{headers,body:input});
+    assert.equal(result.status,200);assert.equal(result.body.connected,true);
+    assert.equal(result.body.server,'https://vault.example.test');
+    assert.equal(result.headers['cache-control'],'no-store');
+    assert.ok(!JSON.stringify(result.body).includes(input.password));
+    const call=fake.calls.find(c=>c.args[0]==='login');
+    assert.ok(call.args.includes('--passwordenv'));assert.ok(call.args.includes('--method'));
+    assert.ok(!call.args.includes(input.password));
   }finally{await f.close();fake.close();}
 });

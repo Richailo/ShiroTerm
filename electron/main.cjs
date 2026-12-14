@@ -92,6 +92,8 @@ app.whenReady().then(()=>{
   ipcMain.handle('vault:set-enabled',(_event,enabled)=>sync.setVaultEnabled(enabled));
   ipcMain.handle('vault:delete',(_event,input)=>sync.vaultDeleteItem(input));
   ipcMain.handle('vault:status',()=>sync.vaultStatus());
+  ipcMain.handle('vault:connect',(_event,input)=>sync.vaultConnect(input));
+  ipcMain.handle('vault:forget-login',(_event,version)=>sync.forgetVaultLogin(version));
   ipcMain.handle('vault:refresh',()=>sync.vaultSync());
   ipcMain.handle('vault:items',()=>sync.vaultItems());
   ipcMain.handle('vault:disconnect',()=>sync.vaultDisconnect());
@@ -169,8 +171,8 @@ app.whenReady().then(()=>{
   ipcMain.handle('profiles:save',(_event,record,expected)=>saveHostWithPort(store,serial,record,expected));
   ipcMain.handle('credentials:save',(_event,record,expected)=>store.saveCredential(record,expected));
   ipcMain.handle('credentials:remove',(_event,id,expected)=>{store.removeCredential(id,expected);return true;});
-  ipcMain.handle('credentials:password',(_event,id,password)=>{
-    store.saveCredentialPassword(id,password);return true;
+  ipcMain.handle('credentials:password',(_event,id,password,expected)=>{
+    store.saveLocalPassword('credential',id,password,expected);return true;
   });
   ipcMain.handle('profiles:remove',(_event,id,expected)=>{
     if(!limited(id,100))throw new Error('Invalid id');
@@ -195,9 +197,9 @@ app.whenReady().then(()=>{
     if(expected?.LocalVaultId!==store.activeVaultId)throw Error('Reopen the record in its current vault.');
     return store.promoteLocalPassword(kind,id,expected);
   });
-  ipcMain.handle('password:save',(_event,id,password)=>{
+  ipcMain.handle('password:save',(_event,id,password,expected)=>{
     if(!limited(id,100))throw new Error('Invalid host id');
-    store.savePassword(id,password);return true;
+    store.saveLocalPassword('host',id,password,expected);return true;
   });
   ipcMain.handle('key:pick',async()=>{
     const result=await dialog.showOpenDialog(win,{

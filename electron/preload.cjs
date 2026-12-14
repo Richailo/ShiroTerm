@@ -1,6 +1,9 @@
 'use strict';
 const {contextBridge,ipcRenderer,webUtils}=require('electron');
-const invoke=(name,...args)=>ipcRenderer.invoke(name,...args);
+const invoke=(name,...args)=>ipcRenderer.invoke(name,...args).catch(error=>{
+  // Electron prepends its transport details to user-facing validation errors.
+  throw new Error(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/,''));
+});
 const history=new Map();
 ipcRenderer.on('ssh:event',(_event,payload)=>{
   if(!payload || typeof payload.sessionId!=='string')return;
@@ -88,6 +91,8 @@ contextBridge.exposeInMainWorld('shiro',{
   vaultSetEnabled:enabled=>invoke('vault:set-enabled',enabled),
   vaultDeleteItem:input=>invoke('vault:delete',input),
   vaultStatus:()=>invoke('vault:status'),
+  vaultConnect:input=>invoke('vault:connect',input),
+  vaultForgetLogin:version=>invoke('vault:forget-login',version),
   vaultRefresh:()=>invoke('vault:refresh'),
   vaultItems:()=>invoke('vault:items'),
   vaultDisconnect:()=>invoke('vault:disconnect'),
@@ -96,7 +101,7 @@ contextBridge.exposeInMainWorld('shiro',{
   saveHost:(host,expected)=>invoke('profiles:save',host,expected),
   saveCredential:(credential,expected)=>invoke('credentials:save',credential,expected),
   removeCredential:(id,expected)=>invoke('credentials:remove',id,expected),
-  saveCredentialPassword:(id,password)=>invoke('credentials:password',id,password),
+  saveCredentialPassword:(id,password,expected)=>invoke('credentials:password',id,password,expected),
   saveSnippet:(snippet,expected)=>invoke('snippets:save',snippet,expected),
   removeSnippet:(id,expected)=>invoke('snippets:remove',id,expected),
   listActivity:()=>invoke('activity:list'),
@@ -108,7 +113,7 @@ contextBridge.exposeInMainWorld('shiro',{
   removeHost:(id,expected)=>invoke('profiles:remove',id,expected),
   promoteLocalPassword:(kind,id,expected)=>invoke('password:promote',kind,id,expected),
   saveSyncedPassword:(kind,id,password,version,expected)=>invoke('password:sync-save',kind,id,password,version,expected),
-  savePassword:(id,password)=>invoke('password:save',id,password),
+  savePassword:(id,password,expected)=>invoke('password:save',id,password,expected),
   selectKey:()=>invoke('key:pick'),
   connect:args=>invoke('ssh:connect',args),
   openRdp:id=>invoke('rdp:launch',id),

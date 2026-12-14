@@ -13,8 +13,8 @@ const {SyncClient}=require('../electron/sync.cjs');
 
 test('custom HTTPS trust is persistent, scoped to an origin and cannot bypass certificate checks',async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiroterm-tls-'));
-  const openssl=process.platform==='win32'&&fs.existsSync('C:\\Program Files\\Git\\usr\\bin\\openssl.exe')?
-    'C:\\Program Files\\Git\\usr\\bin\\openssl.exe':'openssl';
+  const openssl=process.platform==='win32'?
+    ['C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe','C:\\Program Files\\Git\\usr\\bin\\openssl.exe'].find(file=>fs.existsSync(file))||'openssl':'openssl';
   const servers=[];
   const oldCA=process.env.SHIROTERM_SYNC_CA;delete process.env.SHIROTERM_SYNC_CA;
   function certificate(name,san='IP:127.0.0.1'){

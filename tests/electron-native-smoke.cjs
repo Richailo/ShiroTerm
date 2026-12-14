@@ -62,7 +62,7 @@ const {createSftpFixture}=require('./helpers/sftp-fixture.cjs');
   }));
   const packaged=process.argv.includes('--packaged');
   const executablePath=packaged?
-    path.join(root,'release','ShiroTerm-'+process.platform+'-'+process.arch,
+    path.join(process.env.SHIROTERM_PACKAGE_OUT||path.join(root,'release'),'ShiroTerm-'+process.platform+'-'+process.arch,
       process.platform==='win32'?'ShiroTerm.exe':'ShiroTerm'):
     require('electron');
   let app;
@@ -85,6 +85,27 @@ const {createSftpFixture}=require('./helpers/sftp-fixture.cjs');
     const profiles=await page.evaluate(()=>window.shiro.profiles());
     assert.equal(profiles.Sessions.length,1);
     assert.equal(profiles.Sessions[0].HasStoredPassword,false);
+    const localSaves=await page.evaluate(async()=>{
+      const api=window.shiro;
+      const host=await api.saveHost({Id:'local-test',Host:'original.test',Protocol:'SSH',User:'fixture'},null);
+      const cred=await api.saveCredential({Id:'local-cred',Name:'Fixture',User:'fixture'},null);
+      const moved=await api.saveHost({...host,Host:'changed.test'},host);
+      const renamed=await api.saveCredential({...cred,User:'updated'},cred);
+      const stale=await Promise.allSettled([
+        api.savePassword(host.Id,'fixture-only',host),
+        api.saveCredentialPassword(cred.Id,'fixture-only',cred)
+      ]);
+      await api.savePassword(moved.Id,'fixture-only',moved);
+      await api.saveCredentialPassword(renamed.Id,'fixture-only',renamed);
+      const saved=await api.profiles();
+      await api.removeHost(moved.Id,moved);
+      await api.removeCredential(renamed.Id,renamed);
+      return {stale:stale.map(r=>r.status==='rejected'&&/changed/.test(r.reason.message)),
+        host:saved.Sessions.find(h=>h.Id===moved.Id)?.HasStoredPassword,
+        credential:saved.Credentials.find(c=>c.Id===renamed.Id)?.HasStoredPassword};
+    });
+    assert.deepEqual(localSaves,{stale:[true,true],host:true,credential:true});
+    console.log('ELECTRON_LOCAL_PASSWORD_CHECKS_PASS=true');
     await page.locator('.host-card').first().dblclick();
     await page.getByRole('form',{name:'SSH authentication'}).waitFor();
     await page.locator('.credential-modal input[type=password]').first()

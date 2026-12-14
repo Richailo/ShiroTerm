@@ -8,6 +8,17 @@ function data(){
     Folders:[],Credentials:[{Id:'cred1',Name:'admin',VaultItemId:'fake-uuid'}],
     Macros:[],ThemePreferences:null,imported:true};
 }
+test('Vaultwarden login changes conflict as a unit and a missing field is not a deletion',()=>{
+  const base={...data(),PasswordSync:true,VaultwardenLogin:{version:'a',blob:{data:'sealed'}}};
+  const local={...base,VaultwardenLogin:{version:'b',blob:null}};
+  const remote={...base,VaultwardenLogin:{version:'c',blob:{data:'other'}}};
+  const conflict=mergeProfiles(base,local,remote);
+  assert.deepEqual(conflict.conflicts,[{section:'VaultwardenLogin',id:'personal',name:'Vaultwarden login'}]);
+  assert.deepEqual(mergeProfiles(base,local,remote,'remote').merged,remote);
+  assert.deepEqual(mergeProfiles(base,local,remote,'local').merged,local);
+  assert.deepEqual(mergeProfiles(base,local,data()).merged,local);
+  assert.deepEqual(mergeProfiles(base,base,data()).merged,base);
+});
 function fixture(){
   const base=data();let local=clone(base),remote=clone(base),revision=1;
   let writes=0,replaces=0;
@@ -235,4 +246,76 @@ test('no local or remote upload happens when an established server snapshot vani
   };
   assert.equal((await f.client.autoTick()).autoState,'error');
   assert.equal(f.replaces,0);
+});
+
+test('editing during GET or protocol negotiation schedules a fresh sync without stale conflicts',async()=>{
+  for(const phase of ['GET','protocol']){
+    const f=fixture(),request=f.client.request;
+    f.local.Sessions[0].Name='in progress';
+    f.remote.Sessions[1].Name='peer';
+    if(phase==='GET')f.remote.Sessions[0].Name='finished';
+    f.client.request=async(...args)=>{
+      if(phase==='GET'&&args[0]==='GET')f.local.Sessions[0].Name='finished';
+      return request(...args);
+    };
+    f.client.requireConnectionProtocol=async()=>{
+      if(phase==='protocol')f.local.Sessions[0].Name='finished';
+    };
+    const state=await f.client.autoTick();
+    assert.equal(state.autoState,'retrying');
+    assert.equal(state.autoError,'');
+    assert.deepEqual(state.autoConflicts,[]);
+    assert.equal(f.writes+f.replaces,0);
+    assert.equal((await f.client.autoTick()).autoState,'idle');
+    assert.equal(f.local.Sessions[1].Name,'peer');
+    assert.equal(f.remote.Sessions[0].Name,'finished');
+  }
+});
+test('live detection merges with independent edits and does not trigger a repeat upload',async()=>{
+  const f=fixture();
+  Object.assign(f.local.Sessions[0],{Name:'New name',DetectedAt:'2026-01-02T00:00:00Z',DetectedPlatform:'linux'});
+  Object.assign(f.remote.Sessions[0],{Favorite:true,DetectedAt:'2026-01-01T00:00:00Z',DetectedVersion:'old'});
+  const result=await f.client.autoTick();
+  assert.equal(result.autoState,'idle');
+  assert.deepEqual(f.local.Sessions[0],f.remote.Sessions[0]);
+  assert.equal(f.local.Sessions[0].Name,'New name');
+  assert.equal(f.local.Sessions[0].Favorite,true);
+  assert.equal(f.local.Sessions[0].DetectedPlatform,'linux');
+  assert.equal(f.local.Sessions[0].DetectedVersion,undefined);
+  await f.client.autoTick();
+  assert.equal(f.writes,1);
+});
+test('deleting a host wins over background detection alone, never over a user edit',()=>{
+  const b=data(),l=clone(b),r=clone(b);
+  l.Sessions.shift();r.Sessions[0].DetectedAt='2026-02-01T00:00:00Z';
+  for(const [one,two] of [[l,r],[r,l]]){
+    const result=mergeProfiles(b,one,two);
+    assert.deepEqual(result.conflicts,[]);
+    assert.deepEqual(result.merged.Sessions,l.Sessions);
+  }
+  r.Sessions[0].Notes='keep';
+  assert.equal(mergeProfiles(b,l,r).conflicts.length,1);
+});
+test('never combine a new destination with a concurrent secret or identity change',()=>{
+  const b=data(),l=clone(b),r=clone(b);
+  l.Sessions[0].Host='other.test';
+  r.Sessions[0].PasswordAuth={Version:'fixture-v2',Password:'fixture-only'};
+  r.Credentials[0].VaultItemId='new-id';
+  l.Credentials[0].User='different-user';
+  const result=mergeProfiles(b,l,r);
+  assert.equal(result.conflicts.length,2);
+  assert.ok(!JSON.stringify(result.conflicts).includes('fixture-only'));
+  assert.deepEqual(mergeProfiles(b,l,r,'remote').merged.Sessions,r.Sessions);
+  assert.deepEqual(mergeProfiles(b,l,r,'local').merged.Sessions,l.Sessions);
+});
+
+test('a change of SSH gateway invalidates detection from the previous route',()=>{
+  const b=data(),l=clone(b),r=clone(b);
+  l.Sessions[0].JumpHost='b';
+  Object.assign(r.Sessions[0],{DetectedPlatform:'linux',DetectedAt:'2026-01-02T00:00:00Z'});
+  for(const [one,two] of [[l,r],[r,l]]){
+    const result=mergeProfiles(b,one,two);
+    assert.deepEqual(result.conflicts,[]);
+    assert.deepEqual(result.merged.Sessions,l.Sessions);
+  }
 });

@@ -16,15 +16,15 @@ export default function SessionTools({open,tab,onTabChange,themeId,defaultId,hom
   const root=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     if(!open)return;
-    const outside=(event:PointerEvent)=>{
+    const outside=(event:MouseEvent)=>{
       if(event.target instanceof Element&&event.target.closest('.session-drawer-trigger'))return;
       if(event.target instanceof Node&&!root.current?.contains(event.target))onClose();
     };
     const esc=(event:KeyboardEvent)=>{if(event.key==='Escape')onClose();};
-    window.addEventListener('pointerdown',outside,true);
+    window.addEventListener('click',outside,true);
     window.addEventListener('keydown',esc,true);
     return ()=>{
-      window.removeEventListener('pointerdown',outside,true);
+      window.removeEventListener('click',outside,true);
       window.removeEventListener('keydown',esc,true);
     };
   },[onClose,open]);

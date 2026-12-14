@@ -227,7 +227,7 @@ class Connections {
       // interactive terminal or display their output to the user.
       record.stopProbe=probe(client,result=>{
         if(!result||record.closing||this.sessions.get(sessionId)!==record)return;
-        try{this.store.saveHostDetection?.(profile.Id,result);}
+        try{if(this.store.saveHostDetection?.(profile.Id,result,profile)===null)return;}
         catch{return;}
         this.emit('platform',{sessionId,hostId:profile.Id,...result});
       });

@@ -44,10 +44,60 @@ const {fixture,ADMIN_PASSWORD}=require('./helpers.cjs');
     await page.locator('#user-form [name=password]').fill('demo-account-password-fixture');
     await page.getByRole('button',{name:'Create account',exact:true}).click();
     await page.locator('#users').getByText('demo-user',{exact:true}).waitFor();
-    for(const width of [1440,390]){
-      await page.setViewportSize({width,height:1000});
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Console overflows horizontally');
+    let connected=false,submittedServer='';
+    await page.route('**/console/api/vault/status',route=>route.fulfill({json:{
+      configured:true,connected,server:'https://vault.example.test',account:'a'.repeat(60)+'@example.test',itemCount:3,expiresInSeconds:600
+    }}));
+    await page.route('**/console/api/vault/connect',route=>{
+      const input=route.request().postDataJSON();
+      submittedServer=input.server;
+      connected=input.code==='123456';
+      return connected?route.fulfill({json:{}}):route.fulfill({status:400,json:{error:'Invalid test code'}});
+    });
+    await page.route('**/console/api/vault/disconnect',route=>{
+      connected=false;return route.fulfill({json:{}});
+    });
+    await page.reload();
+    const form=page.locator('#vault-form');
+    await form.waitFor();
+    const address=form.locator('[name=server]');
+    assert.equal(await address.inputValue(),'https://vault.example.test');
+    for(const width of [1440,768,390,320]){
+      await page.setViewportSize({width,height:700});
+      await form.locator('..').screenshot({path:path.resolve(__dirname,'../../tests/screenshots/console-vault-'+width+'.png')});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Console overflows at '+width);
+      assert.ok(await form.evaluate(el=>{
+        const box=el.closest('.card').getBoundingClientRect();
+        const controls=[...el.querySelectorAll('input,button')].map(node=>node.getBoundingClientRect());
+        return controls.every((r,i)=>r.left>=box.left+12&&r.right<=box.right-12&&
+          (!i||r.top-controls[i-1].bottom>=12));
+      }),'Vaultwarden fields must have room at '+width);
     }
+    const submit=async code=>{
+      await form.locator('[name=email]').fill('fixture@example.test');
+      await form.locator('[name=password]').fill('fixture-password');
+      await form.locator('[name=code]').fill(code);
+      await form.locator('button').click();
+    };
+    await address.fill('https://second.example.test');
+    await page.evaluate(()=>refreshVault());
+    assert.equal(await address.inputValue(),'https://second.example.test');
+    await submit('000000');
+    const feedback=page.locator('#vault-feedback');
+    await feedback.filter({hasText:'Invalid test code'}).waitFor({timeout:3000});
+    assert.equal(submittedServer,'https://second.example.test');
+    assert.equal(await address.inputValue(),submittedServer);
+    assert.ok(await feedback.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight&&el.getBoundingClientRect().top>=0));
+    assert.equal(await form.locator('[name=email]').inputValue(),'fixture@example.test');
+    assert.equal(await form.locator('[name=password]').inputValue(),'');
+    assert.equal(await form.locator('[name=code]').inputValue(),'');
+    await submit('123456');
+    await page.locator('#lock-vault').waitFor();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Long Vaultwarden account must wrap');
+    await page.locator('#lock-vault').click();
+    await form.waitFor();
+    assert.equal(await address.inputValue(),'https://vault.example.test');
+    assert.equal(await form.locator('[name=email]').inputValue(),'');
     await page.setViewportSize({width:1440,height:1000});
     await page.screenshot({path:path.resolve(__dirname,'..','..','validation-server-console.png'),fullPage:true});
     await page.getByRole('button',{name:'Revoke',exact:true}).click();

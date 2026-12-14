@@ -4,11 +4,34 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {secureStorageAvailable}=require('./secure-storage.cjs');
 const sshKeys=require('./ssh-keys.cjs');
-const {equal}=require('./sync-merge.cjs');
+const {equal,sameTarget}=require('./sync-merge.cjs');
 function assertUnchanged(current,expected,normalize=x=>x){
   if(expected===undefined)return;
   if(expected===null?!current:!!current&&equal(normalize(current),normalize(expected)))return;
   throw Error('This record changed on another device. Reopen it before saving or deleting. Your draft was not saved.');
+}
+// Rebase independent edits without discarding either device's work. Deletes and
+// secret writes still use strict comparisons and separate password versions.
+function mergeEdit(current,draft,expected,normalize=x=>x,identity=[]){
+  if(expected===undefined)return draft;
+  if(expected===null||!current){assertUnchanged(current,expected,normalize);return draft;}
+  const live=normalize(current),base=normalize(expected),next=normalize(draft),merged={...live};
+  if(live.Id!==base.Id||next.Id!==base.Id||
+     identity.some(key=>!equal(live[key],base[key]))&&identity.some(key=>!equal(live[key],next[key])))
+    throw Error('This record changed on another device. Reopen it to review the connection identity before saving.');
+  for(const key of new Set([...Object.keys(base),...Object.keys(next)])){
+    if(equal(next[key],base[key]))continue;
+    if(!equal(live[key],base[key])&&!equal(live[key],next[key]))
+      throw Error('This record changed on another device ('+key+'). Your draft is still open; reopen the record to review the latest changes.');
+    if(next[key]===undefined)delete merged[key];else merged[key]=next[key];
+  }
+  return merged;
+}
+const detectionFields=['DetectedPlatform','DetectedRole','DetectedVersion','DetectedAt'];
+function editableHost(raw){
+  const host=normalizeHost(raw);
+  for(const key of detectionFields)delete host[key];
+  return host;
 }
 const {connectionFields,BUILTIN_PRESETS,normalizeConnectionSettings,normalizePreset}=require('./connection-profiles.cjs');
 
@@ -84,9 +107,11 @@ function safeRead(file) {
 }
 function atomicWrite(file, data) {
   fs.mkdirSync(path.dirname(file),{recursive:true});
-  const temp=file+'.'+process.pid+'.tmp';
-  fs.writeFileSync(temp,JSON.stringify(data,null,2),{mode:0o600,flag:'wx'});
+  const temp=file+'.'+crypto.randomUUID()+'.tmp';
+  const fd=fs.openSync(temp,'wx',0o600);
   try {
+    try { fs.writeFileSync(fd,JSON.stringify(data,null,2)); }
+    finally { fs.closeSync(fd); }
     if(fs.existsSync(file)) fs.copyFileSync(file,file+'.backup');
     fs.renameSync(temp,file);
   } finally { if(fs.existsSync(temp))fs.unlinkSync(temp); }
@@ -150,7 +175,7 @@ class Store {
     this.assertVault(expectedHost);
     const host=this.config.Sessions.find(row=>row.Id===id&&row.Protocol==='WINBOX');
     if(!host)throw Error('WinBox host was not found.');
-    if(password)assertUnchanged(host,expectedHost,normalizeHost);
+    if(password)assertUnchanged(host,expectedHost,editableHost);
     if(typeof password!=='string'||password.length>4096)throw Error('Invalid WinBox password.');
     const previous=this.winBoxSecret(id);
     if(expectedVersion!==(previous?.Version||''))throw Error('The saved password changed on another device. Reopen this host.');
@@ -182,14 +207,24 @@ class Store {
     const credential=config.Credentials.find(c=>c.Id===row.CredentialId);
     return JSON.stringify(['host',row.Protocol,row.Host,row.Port,row.User||credential?.User||'',row.CredentialId||'']);
   }
-  saveSyncedPassword(kind,id,password,expectedVersion,expected){
+  passwordTarget(kind,id,expected){
     this.assertVault(expected);
     if(!['host','credential'].includes(kind))throw Error('Invalid password record type.');
     const row=(kind==='host'?this.config.Sessions:this.config.Credentials).find(r=>r.Id===id);
     if(!row||kind==='host'&&!['SSH','SFTP'].includes(row.Protocol))throw Error('Password record not found.');
-    if(typeof password!=='string'||password.length>4096)throw Error('Invalid password.');
     if(expected===undefined||expected===null)throw Error('Reopen the current record before saving its password.');
-    assertUnchanged(row,expected,kind==='host'?normalizeHost:normalizeCredential);
+    assertUnchanged(row,expected,kind==='host'?editableHost:normalizeCredential);
+    return row;
+  }
+  saveLocalPassword(kind,id,password,expected){
+    if(expected?.LocalVaultId!==this.activeVaultId)throw Error('Reopen the record in its current vault.');
+    this.passwordTarget(kind,id,expected);
+    if(kind==='host'&&id.startsWith('credential:'))throw Error('Invalid host id.');
+    this.savePassword(kind==='credential'?'credential:'+id:id,password);
+  }
+  saveSyncedPassword(kind,id,password,expectedVersion,expected){
+    const row=this.passwordTarget(kind,id,expected);
+    if(typeof password!=='string'||password.length>4096)throw Error('Invalid password.');
     const previous=this.passwordRecord(kind,id);
     if(expectedVersion!==(previous?.Version||''))throw Error('The saved password changed on another device. Reopen this record.');
     if(!secureStorageAvailable(this.safeStorage))throw Error('Secure credential storage unavailable.');
@@ -225,6 +260,7 @@ class Store {
     delete result.KeySyncScope;
     delete result.WinBoxSecrets;
     delete result.SyncedPasswords;
+    delete result.VaultwardenLogin;
     result.Credentials=result.Credentials.map(c=>{
       const record=this.passwordRecord('credential',c.Id);
       return {...c,LocalVaultId:this.activeVaultId,HasStoredPassword:record?record.Present:!!this.secrets['credential:'+c.Id],PasswordVersion:record?.Version||''};
@@ -348,6 +384,13 @@ class Store {
       if(this.config.SyncedPasswords.length)throw Error('Use a password-compatible snapshot to restore this vault.');
       synced.SyncedPasswords=[];
     }
+    const login=data.VaultwardenLogin??this.config.VaultwardenLogin;
+    if(login!==undefined){
+      if(this.activeVaultId!=='personal'||!sshKeys.uuid.test(login?.version||'')||
+         (login.blob!==null&&(!login.blob||typeof login.blob.data!=='string'||login.blob.data.length>24000)))
+        throw Error('Invalid Vaultwarden sign-in record.');
+      synced.VaultwardenLogin=login;
+    }
     if(scope||this.config.KeySyncScope)synced.KeySyncScope=scope||this.config.KeySyncScope;
     return synced;
   }
@@ -410,8 +453,8 @@ class Store {
     return [...entries.values()];
   }
   saveConnectionPreset(value,expected){
-    const preset=normalizePreset(value);
-    assertUnchanged(this.connectionPresets().find(row=>row.Id===preset.Id),expected,normalizePreset);
+    const draft=normalizePreset(value);
+    const preset=mergeEdit(this.connectionPresets().find(row=>row.Id===draft.Id),draft,expected,normalizePreset);
     const rows=(this.config.ConnectionPresets||[]).filter(row=>row.Id!==preset.Id);
     if(rows.length>=300)throw Error('The vault contains the maximum number of serial presets.');
     this.commitConfig({...this.config,ConnectionPresets:[...rows,preset]});
@@ -426,9 +469,9 @@ class Store {
   }
   saveCredential(raw,expected) {
     this.assertVault(expected);this.assertVault(raw);
-    const item=normalizeCredential(raw);
+    let item=normalizeCredential(raw);
     const index=this.config.Credentials.findIndex(c=>c.Id===item.Id);
-    assertUnchanged(this.config.Credentials[index],expected,normalizeCredential);
+    item=mergeEdit(this.config.Credentials[index],item,expected,normalizeCredential,['User','VaultItemId']);
     const previous=this.config.Credentials[index];
     if(previous&&this.passwordBinding('credential',previous)!==this.passwordBinding('credential',item)&&
        (this.passwordRecord('credential',item.Id)?.Present||
@@ -479,9 +522,14 @@ class Store {
   }
   saveHost(raw,expected) {
     this.assertVault(expected);this.assertVault(raw);
-    const item=normalizeHost(raw);
+    let item=normalizeHost(raw);
     const i=this.config.Sessions.findIndex(x=>x.Id===item.Id);
-    assertUnchanged(this.config.Sessions[i],expected,normalizeHost);
+    const current=this.config.Sessions[i];
+    item=normalizeHost(mergeEdit(current,item,expected,editableHost,
+      ['Protocol','Host','Port','User','CredentialId','JumpHost','KeyId','KeyFile','SerialPort','WinBoxPath']));
+    // Detection is maintained by live connections, never by a stale editor.
+    const keepDetection=current&&sameTarget(current,item);
+    if(current)for(const key of detectionFields)item[key]=keepDetection?current[key]||'':'';
     const saved=this.passwordRecord('host',item.Id);
     if(saved?.Present&&saved.Binding!==this.passwordBinding('host',item))
       throw Error('Forget the synchronized password before changing its connection identity.');
@@ -496,21 +544,19 @@ class Store {
     if(i>=0)Sessions[i]=item;
     else Sessions.push(item);
     this.commitConfig({...this.config,Sessions});
-    return {...item,LocalVaultId:this.activeVaultId};
+    return this.list().Sessions.find(host=>host.Id===item.Id);
   }
-  saveHostDetection(id,result){
+  saveHostDetection(id,result,expected){
     const host=this.config.Sessions.find(h=>h.Id===id);
-    if(!host)return null;
-    host.DetectedPlatform=text(result.platform,24);
-    host.DetectedRole=text(result.role,24);
-    host.DetectedVersion=text(result.version,95);
-    host.DetectedAt=new Date().toISOString();
-    atomicWrite(this.configFile,this.config);
-    return host;
+    if(!host||expected&&!sameTarget(host,expected))return null;
+    const updated={...host,DetectedPlatform:text(result.platform,24),DetectedRole:text(result.role,24),
+      DetectedVersion:text(result.version,95),DetectedAt:new Date().toISOString()};
+    this.commitConfig({...this.config,Sessions:this.config.Sessions.map(row=>row===host?updated:row)});
+    return updated;
   }
   removeHost(id,expected) {
     this.assertVault(expected);
-    assertUnchanged(this.config.Sessions.find(h=>h.Id===id),expected,normalizeHost);
+    assertUnchanged(this.config.Sessions.find(h=>h.Id===id),expected,editableHost);
     if(expected!==undefined&&expected?.WinBoxPasswordVersion!==undefined&&expected.WinBoxPasswordVersion!==(this.winBoxSecret(id)?.Version||''))
       throw Error('The saved password changed on another device. Reopen this host.');
     if(expected?.PasswordVersion!==undefined&&expected.PasswordVersion!==(this.passwordRecord('host',id)?.Version||''))
@@ -523,23 +569,23 @@ class Store {
   }
   saveSnippet(raw,expected) {
     if(!raw||typeof raw!=='object')throw new Error('Invalid snippet');
-    const item={
+    let item={
       Id:text(raw.Id||crypto.randomUUID(),100),
       Name:text(raw.Name||'Untitled snippet',128),
       Command:text(raw.Command||'',16384)
     };
     if(!item.Command.trim())throw new Error('Snippet command cannot be empty');
     const i=this.config.Macros.findIndex(x=>x.Id===item.Id);
-    assertUnchanged(this.config.Macros[i],expected);
-    if(i>=0)this.config.Macros[i]=item;
-    else this.config.Macros.push(item);
-    atomicWrite(this.configFile,this.config);
+    item=mergeEdit(this.config.Macros[i],item,expected);
+    const Macros=[...this.config.Macros];
+    if(i>=0)Macros[i]=item;
+    else Macros.push(item);
+    this.commitConfig({...this.config,Macros});
     return item;
   }
   removeSnippet(id,expected) {
     assertUnchanged(this.config.Macros.find(x=>x.Id===id),expected);
-    this.config.Macros=this.config.Macros.filter(x=>x.Id!==id);
-    atomicWrite(this.configFile,this.config);
+    this.commitConfig({...this.config,Macros:this.config.Macros.filter(x=>x.Id!==id)});
   }
   knownHosts() {
     return Object.entries(this.known).map(([id,record])=>({id,...record}));
@@ -553,9 +599,11 @@ class Store {
     if(this.passwordRecord(kind,recordId))throw Error('This password is synchronized. Update it using the synchronized password option.');
     if(typeof password!=='string' || password.length>4096)throw new Error('Invalid password');
     if(!secureStorageAvailable(this.safeStorage))throw new Error('Secure credential storage unavailable. Unlock your system keyring to save passwords.');
-    if(password==='')delete this.secrets[id];
-    else this.secrets[id]=this.safeStorage.encryptString(password).toString('base64');
-    atomicWrite(this.secretFile,this.secrets);
+    const next={...this.secrets};
+    if(password==='')delete next[id];
+    else next[id]=this.safeStorage.encryptString(password).toString('base64');
+    atomicWrite(this.secretFile,next);
+    this.secrets=next;
   }
   readPassword(id) {
     const sealed=this.secrets[id];

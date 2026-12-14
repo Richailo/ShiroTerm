@@ -10,8 +10,8 @@ const {X509Certificate}=require('node:crypto');
 (async()=>{
   const root=path.resolve(__dirname,'..'),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'shiroterm-cert-ui-'));
   const profile=path.join(tmp,'profile'),key=path.join(tmp,'key.pem'),cert=path.join(tmp,'cert.pem');
-  const openssl=process.platform==='win32'&&fs.existsSync('C:\\Program Files\\Git\\usr\\bin\\openssl.exe')?
-    'C:\\Program Files\\Git\\usr\\bin\\openssl.exe':'openssl';
+  const openssl=process.platform==='win32'?
+    ['C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe','C:\\Program Files\\Git\\usr\\bin\\openssl.exe'].find(file=>fs.existsSync(file))||'openssl':'openssl';
   execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=ShiroTerm Demo CA',
     '-addext','basicConstraints=critical,CA:TRUE','-addext','subjectAltName=IP:127.0.0.1',
     '-keyout',key,'-out',cert],{stdio:'pipe',env:{...process.env,MSYS_NO_PATHCONV:'1'}});

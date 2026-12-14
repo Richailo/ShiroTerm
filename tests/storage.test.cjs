@@ -152,3 +152,112 @@ test('stale host, credential and snippet editors cannot silently overwrite incom
   assert.equal(current.Credentials[0].Name,'Remote');
   assert.equal(current.Macros[0].Name,'Remote');
 });
+
+test('host editor tolerates detection and rebases independent edits without losing live metadata',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiro-editor-rebase-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,'profiles-v2.json'),JSON.stringify({Sessions:[],Folders:[],Credentials:[],Macros:[]}));
+  const store=new Store(dir);
+  const base=store.saveHost({Id:'host',Host:'example.test',Name:'Initial'},null);
+  store.saveHostDetection('host',{platform:'linux',role:'server',version:'1'});
+  store.saveHost({...base,Favorite:true});
+  const saved=store.saveHost({...base,Name:'Renamed'},base);
+  assert.equal(saved.Name,'Renamed');assert.equal(saved.Favorite,true);
+  assert.equal(saved.DetectedPlatform,'linux');assert.ok(saved.DetectedAt);
+  assert.equal(saved.PasswordVersion,'');assert.equal(saved.LocalVaultId,'personal');
+  // Identical edits are idempotent, including retries after a separate password failure.
+  assert.equal(store.saveHost({...base,Name:'Renamed'},base).Name,'Renamed');
+  assert.throws(()=>store.saveHost({...base,Name:'Conflict'},base),/changed on another device/);
+  store.removeHost('host',saved);
+  assert.throws(()=>store.saveHost({...saved,Notes:'Cannot resurrect'},saved),/changed on another device/);
+  store.saveHost(base,null);
+  assert.throws(()=>store.saveHost(base,null),/changed on another device/);
+});
+
+test('credentials, snippets and serial presets keep independent concurrent edits',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiro-editor-records-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,'profiles-v2.json'),JSON.stringify({Sessions:[],Folders:[],Credentials:[],Macros:[]}));
+  const store=new Store(dir);
+  const cred=store.saveCredential({Id:'cred',Name:'Initial',User:'root'},null);
+  store.saveCredential({...cred,Notes:'Remote note'});
+  assert.equal(store.saveCredential({...cred,Name:'Local name'},cred).Notes,'Remote note');
+  store.saveCredential({...cred,User:'someone-else'});
+  assert.throws(()=>store.saveCredential({...cred,Notes:'Local'},cred),/connection identity/);
+  const host=store.saveHost({Id:'server',Host:'one.example.test',User:'alice'},null);
+  store.saveHost({...host,Host:'two.example.test'});
+  assert.throws(()=>store.saveHost({...host,User:'bob'},host),/connection identity/);
+  assert.equal(store.list().Sessions[0].User,'alice');
+  const snippet=store.saveSnippet({Id:'snippet',Name:'Initial',Command:'echo ok'},null);
+  store.saveSnippet({...snippet,Command:'echo remote'});
+  assert.equal(store.saveSnippet({...snippet,Name:'Local name'},snippet).Command,'echo remote');
+  const preset=store.saveConnectionPreset({Id:'custom',Name:'Initial',Serial:{}},null);
+  store.saveConnectionPreset({...preset,Note:'Remote note'});
+  assert.equal(store.saveConnectionPreset({...preset,Name:'Local name'},preset).Note,'Remote note');
+});
+
+function isolatedStore(t){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiro-save-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(dir,'profiles-v2.json'),JSON.stringify({Sessions:[],Folders:[],Credentials:[],Macros:[]}));
+  return new Store(dir,{isEncryptionAvailable:()=>true,encryptString:value=>Buffer.from(value),
+    decryptString:bytes=>bytes.toString()});
+}
+test('a late probe cannot label a new SSH target or overwrite a manual override',t=>{
+  const store=isolatedStore(t);
+  const host=store.saveHost({Id:'h',Host:'one.test',PlatformOverride:'debian'},null);
+  const probe={platform:'linux',role:'server',version:'1'};
+  store.saveHostDetection(host.Id,probe,host);
+  const renamed=store.saveHost({...host,Name:'Renamed'},host);
+  assert.equal(renamed.DetectedPlatform,'linux');
+  const changed=store.saveHost({...renamed,Host:'two.test'},renamed);
+  assert.equal(changed.DetectedPlatform,'');
+  assert.equal(store.saveHostDetection(host.Id,probe,host),null);
+  assert.equal(store.list().Sessions[0].DetectedAt,'');
+  assert.equal(store.list().Sessions[0].PlatformOverride,'debian');
+  store.saveHostDetection(host.Id,probe,changed);
+  const moved=store.saveHost({...changed,JumpHost:'other-gateway'},changed);
+  assert.equal(moved.DetectedAt,'');
+  assert.equal(store.saveHostDetection(host.Id,probe,changed),null);
+});
+test('local password writes require the saved host or credential in the same vault',t=>{
+  const store=isolatedStore(t);
+  const host=store.saveHost({Id:'h',Host:'one.test'},null);
+  const cred=store.saveCredential({Id:'c',User:'alice'},null);
+  store.saveHostDetection(host.Id,{platform:'linux'},host);
+  store.saveLocalPassword('host',host.Id,'original',host);
+  store.saveLocalPassword('credential',cred.Id,'original',cred);
+  store.saveHost({...host,Host:'two.test'},host);
+  store.saveCredential({...cred,User:'bob'},cred);
+  assert.throws(()=>store.saveLocalPassword('host',host.Id,'new',host),/changed/);
+  assert.throws(()=>store.saveLocalPassword('credential',cred.Id,'',cred),/changed/);
+  assert.equal(store.readPassword(host.Id),'original');
+  assert.equal(store.readPassword('credential:c'),'original');
+  store.activateVault('1'.repeat(32));
+  store.saveHost({Id:'h',Host:'one.test'},null);
+  assert.throws(()=>store.saveLocalPassword('host',host.Id,'new',host),/vault/);
+  assert.throws(()=>store.saveLocalPassword('host',host.Id,'new'),/vault/);
+  assert.equal(store.readPassword(host.Id),'');
+});
+test('failed file writes leave local passwords, snippets and detection unchanged for retries',t=>{
+  const store=isolatedStore(t);
+  const host=store.saveHost({Id:'h',Host:'one.test'},null);
+  const snippet=store.saveSnippet({Id:'s',Command:'echo old'},null);
+  store.savePassword(host.Id,'old');
+  const {configFile,secretFile}=store;
+  store.secretFile=store.configFile=path.join(configFile,'blocked');
+  assert.throws(()=>store.savePassword(host.Id,'new'));
+  assert.equal(store.readPassword(host.Id),'old');
+  assert.throws(()=>store.savePassword(host.Id,''));
+  assert.equal(store.readPassword(host.Id),'old');
+  assert.throws(()=>store.saveHostDetection(host.Id,{platform:'linux'},host));
+  assert.equal(store.list().Sessions[0].DetectedAt,'');
+  assert.throws(()=>store.saveSnippet({...snippet,Command:'echo new'},snippet));
+  assert.throws(()=>store.removeSnippet(snippet.Id,snippet));
+  assert.deepEqual(store.list().Macros,[snippet]);
+  Object.assign(store,{secretFile,configFile});
+  store.savePassword(host.Id,'new');
+  assert.equal(store.readPassword(host.Id),'new');
+  store.saveSnippet({...snippet,Command:'echo new'},snippet);
+  assert.equal(store.list().Macros[0].Command,'echo new');
+});

@@ -50,8 +50,8 @@ test('real HTTPS Sync Server transfers passwords and protected SSH keys between 
 {timeout:45000},async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shiro-credential-tls-'));
   const cert=path.join(dir,'cert.pem'),key=path.join(dir,'key.pem');
-  const openssl=process.platform==='win32'&&fs.existsSync('C:\\Program Files\\Git\\usr\\bin\\openssl.exe')?
-    'C:\\Program Files\\Git\\usr\\bin\\openssl.exe':'openssl';
+  const openssl=process.platform==='win32'?
+    ['C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe','C:\\Program Files\\Git\\usr\\bin\\openssl.exe'].find(file=>fs.existsSync(file))||'openssl':'openssl';
   execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=localhost',
     '-addext','subjectAltName=IP:127.0.0.1,DNS:localhost','-keyout',key,'-out',cert],
     {stdio:'pipe',env:{...process.env,MSYS_NO_PATHCONV:'1'}});
@@ -59,7 +59,15 @@ test('real HTTPS Sync Server transfers passwords and protected SSH keys between 
   process.env.SHIROTERM_SYNC_CA=cert;
   let f;
   try{
-    f=await fixture({service:{tls:{key:fs.readFileSync(key),cert:fs.readFileSync(cert)}}});
+    const calls=[];
+    f=await fixture({service:{tls:{key:fs.readFileSync(key),cert:fs.readFileSync(cert)},vaultFactory:()=>({
+      status:()=>({configured:true,connected:false,server:'https://vault.example.test'}),
+      connect(user,input){
+        calls.push(input);
+        if(input.password!=='fixture-master')throw Object.assign(Error('Invalid login'),{status:400});
+        return {configured:true,connected:true,server:input.server,account:input.email};
+      },close(){}
+    })}});
     const browser=await login(f);
     async function device(name){
       const store=new Store(path.join(dir,name),keyring()),client=new SyncClient(store);
@@ -70,6 +78,42 @@ test('real HTTPS Sync Server transfers passwords and protected SSH keys between 
       return {store,client};
     }
     const a=await device('a'),b=await device('b');
+    await a.client.setVaultEnabled(true);
+    const address={server:'https://vault.example.test',email:'fixture@example.test'};
+    const input={...address,syncLogin:true,loginVersion:'',password:'fixture-master',code:'654321'};
+    await assert.rejects(a.client.vaultConnect({...input,password:'incorrect'}));
+    assert.equal(a.store.config.VaultwardenLogin,undefined);
+    await a.client.vaultConnect(input);
+    assert.equal((await a.client.autoTick()).autoState,'idle');
+    assert.equal((await b.client.autoTick()).autoState,'idle');
+    assert.equal((await b.client.vaultStatus()).savedLogin,undefined);
+    await b.client.setVaultEnabled(true);
+    const state=await b.client.vaultStatus();
+    assert.deepEqual(state.savedLogin,address);
+    for(const text of [JSON.stringify(state),JSON.stringify(b.store.config),JSON.stringify(a.client.baseline),
+      JSON.stringify(f.service.db.snapshot('admin','personal'))])assert.ok(!text.includes(input.password));
+    assert.equal(b.store.list().VaultwardenLogin,undefined);
+    const record=b.store.config.VaultwardenLogin;
+    assert.equal(b.client.readVaultLogin(record).code,undefined);
+    const reuse={...address,loginVersion:state.loginVersion,password:'',useSaved:true,code:'456789'};
+    const n=calls.length;
+    const phrase=b.client.passphrase;
+    b.client.passphrase='';
+    assert.equal((await b.client.vaultStatus()).savedLogin,null);
+    await assert.rejects(b.client.vaultConnect(reuse),/Unlock Personal/);
+    b.client.passphrase=phrase;
+    assert.throws(()=>b.client.readVaultLogin({...record,version:crypto.randomUUID()}));
+    assert.throws(()=>b.client.decrypt(record.blob));
+    await assert.rejects(b.client.vaultConnect({...reuse,server:'https://other.example.test'}),/different/);
+    await assert.rejects(b.client.vaultConnect({...reuse,email:'other@example.test'}),/different/);
+    assert.equal(calls.length,n);
+    await b.client.vaultConnect(reuse);
+    assert.deepEqual(calls.at(-1),{...address,password:'fixture-master',code:'456789'});
+    b.client.forgetVaultLogin(state.loginVersion);
+    await assert.rejects(b.client.vaultConnect(reuse),/changed/);
+    await b.client.autoTick();await a.client.autoTick();
+    assert.equal((await a.client.vaultStatus()).savedLogin,null);
+    assert.equal(a.store.config.VaultwardenLogin.blob,null);
     const host=a.store.saveHost({Id:'ssh-host',Name:'SSH',Protocol:'SSH',Host:'192.0.2.10',User:'fixture'});
     const shared=a.store.saveCredential({Id:'shared',Name:'Shared',User:'fixture'});
     const sharedHost=a.store.saveHost({Id:'shared-host',Protocol:'SFTP',Host:'192.0.2.11',CredentialId:shared.Id});

@@ -1,3 +1,8 @@
+ShiroTerm Sync Server 0.3.5 - Vaultwarden login from Desktop
+
+- Allow authenticated Desktop 0.4.7 clients to unlock Vaultwarden through the configured HTTPS origin or an additional administrator-approved origin. Profile sync remains on protocol 5.
+- Prefill the Vaultwarden address in the web console, preserve edits during refresh and display login feedback next to the form on desktop and mobile.
+
 ShiroTerm Sync Server 0.3.4 — Optional Vaultwarden management
 
 - Advertise management capability 1, support metadata-only personal login edits and soft deletion with revision checks.

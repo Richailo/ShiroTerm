@@ -19,7 +19,7 @@ const {chromium}=require('playwright-core');
   fs.mkdirSync(outputs,{recursive:true});
   const summary=[];
   try {
-    for(const [width,height] of [[1440,900],[1100,720],[900,640]]){
+    for(const [width,height] of [[1440,900],[1100,720],[900,600]]){
       const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:1});
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));
@@ -33,7 +33,7 @@ const {chromium}=require('playwright-core');
           KeyFile:'',JumpHost:'',AutoReconnect:false,SshKeepAliveSeconds:30
         }));
         const listeners=[];
-        let vwEnabled=false,vwLocked=false,vwCalls=0;
+        let vwEnabled=false,vwLocked=false,vwCalls=0,vwSaved=null;
         const vwRows=[{id:'vw-fixture-1',name:'Lab SSH',username:'operator',revisionDate:'revision-1',organization:false},{id:'vw-fixture-2',name:'Protected login',username:'admin',revisionDate:'revision-1',organization:false,reprompt:true}];
         window.__vaultCalls=()=>vwCalls;
         window.__lastSession='';
@@ -45,6 +45,7 @@ const {chromium}=require('playwright-core');
         ];
         window.__emitSSH=event=>{for(const callback of [...listeners])callback(event);};
         window.shiro={
+          serialPorts:async()=>[],serialPresets:async()=>[],
           syncStatus:async()=>({connected:false,url:'',autoConflicts:[]}),
           syncCertificateInfo:async()=>null,
           syncCertificateImport:async()=>null,
@@ -54,7 +55,15 @@ const {chromium}=require('playwright-core');
           onSyncRestored:()=>()=>{},
           vaultEnabled:async()=>vwEnabled,
           vaultSetEnabled:async value=>{vwEnabled=value;return value;},
-          vaultStatus:async()=>{vwCalls++;return {enabled:vwEnabled,configured:true,connected:!vwLocked,account:'fixture@example.test'};},
+          vaultStatus:async()=>{vwCalls++;return {enabled:vwEnabled,configured:true,connected:!vwLocked,server:'https://vault.example.test',account:vwLocked?'':'fixture@example.test',
+            canSyncLogin:true,savedLogin:vwSaved,loginVersion:vwSaved?'saved':''};},
+          vaultForgetLogin:async()=>{vwSaved=null;},
+          vaultConnect:async input=>{
+            window.__vaultLogin={server:input.server,email:input.email,hasPassword:input.password==='fixture-master',hasCode:input.code==='123456'};
+            if(input.password!=='fixture-master'&&!(input.useSaved&&vwSaved))throw Error('Incorrect fixture password');
+            if(input.syncLogin)vwSaved={server:input.server,email:input.email};
+            vwLocked=false;return {connected:true};
+          },
           vaultItems:async()=>{vwCalls++;return {items:vwRows.map(row=>({...row}))};},
           vaultRefresh:async()=>({configured:true,connected:!vwLocked}),
           vaultDisconnect:async()=>{vwLocked=true;return {configured:true,connected:false};},
@@ -73,7 +82,12 @@ const {chromium}=require('playwright-core');
           saveCredential:async item=>item,removeCredential:async()=>true,
           saveCredentialPassword:async()=>true,
           savePassword:async()=>true,
-          saveWinBoxPassword:async(id,password)=>{window.__winboxPasswordSaved={id,matched:password==='fixture-winbox-password'};return 'fixture-version';},
+          saveWinBoxPassword:async(id,password)=>{
+            if(window.__failPasswordOnce){
+              window.__failPasswordOnce=false;
+              throw Error("Error invoking remote method 'winbox:save-password': Error: Storage unavailable");
+            }
+            window.__winboxPasswordSaved={id,matched:password==='fixture-winbox-password'};return 'fixture-version';},
           selectKey:async()=>'C:\\fixture\\authorized-client.key',
           openRdp:async id=>{
             window.__openedRdp=id;
@@ -182,6 +196,13 @@ const {chromium}=require('playwright-core');
       await page.getByRole('button',{name:'Restore window'}).click();
       await page.getByRole('button',{name:'Maximize'}).waitFor();
       const themesTrigger=page.getByRole('button',{name:'Open themes sidebar'});
+      const settingsMenu=page.locator('.application-menu summary');
+      await settingsMenu.click();
+      assert.ok(await page.locator('.application-menu .host-context-menu').evaluate(menu=>{
+        const r=menu.getBoundingClientRect();
+        return menu.contains(document.elementFromPoint(r.right-12,r.top+20));
+      }),'Sidebar must not clip the settings menu');
+      await settingsMenu.click();
       const snippetsTrigger=page.getByRole('button',{name:'Open snippets sidebar'});
       assert.equal(await themesTrigger.count(),1,'Theme icon must be in the titlebar');
       assert.equal(await snippetsTrigger.count(),1,'Snippets icon must be in the titlebar');
@@ -245,6 +266,9 @@ const {chromium}=require('playwright-core');
       await page.getByRole('menuitem',{name:/Edit host/}).click();
       assert.equal(await page.locator('.host-inspector.open').count(),1,
         'Context menu Edit must open Host Details');
+      const addressField=page.locator('.inspector-content').getByLabel('Hostname or IP',{exact:true});
+      const initialValue=await addressField.inputValue();
+      await addressField.fill('discarded.example.test');
       await page.getByRole('button',{name:'Close inspector'}).click();
       await page.waitForTimeout(300);
       assert.equal(await page.locator('.host-inspector.open').count(),0);
@@ -252,9 +276,22 @@ const {chromium}=require('playwright-core');
       await page.waitForTimeout(330);
       assert.equal(await page.locator('.host-inspector.open').count(),1,
         'Pencil must open host details');
+      assert.equal(await addressField.inputValue(),initialValue,'Reopen starts from the saved profile');
+      await addressField.fill('unsaved.example.test');
       await page.getByRole('button',{name:'Open themes sidebar'}).click();
+      const layout=await page.evaluate(()=>{
+        const box=s=>document.querySelector(s).getBoundingClientRect();
+        const editor=box('.host-inspector'),tools=box('.session-tools');
+        const tabs=box('.session-tools-tabs'),list=box('.hosts-scroll');
+        return {separate:editor.right<=tools.left+1&&editor.width>=330,
+          listFits:!list.width||(box('.host-meta').width>=100&&box('.layout-actions').right<=editor.left-8),
+          tabsFit:tabs.left>=tools.left+10&&tabs.right<=tools.right-10};
+      });
+      assert.deepEqual(layout,{separate:true,listFits:true,tabsFit:true},'Host editor and tools must fit at '+width);
       await page.getByRole('button',{name:'Theme Alpine Paper'}).click();
       await page.getByRole('button',{name:'Open themes sidebar'}).click();
+      assert.equal(await addressField.inputValue(),'unsaved.example.test');
+      await addressField.fill(initialValue);
       const hostDetailPalette=await page.evaluate(()=>{
         const app=document.querySelector('.app');
         const inspector=document.querySelector('.host-inspector');
@@ -375,10 +412,18 @@ const {chromium}=require('playwright-core');
       const accordionOverflow=await page.locator('.inspector-scroll').evaluate(
         el=>el.scrollWidth-el.clientWidth);
       assert.ok(accordionOverflow<=2,'Expanded advanced form must not overflow');
+      await page.locator('.address-fields select').selectOption('SERIAL');
+      await page.getByLabel('Local serial port',{exact:true}).waitFor();
+      await page.waitForTimeout(300);
+      assert.ok(await page.locator('.serial-port-choice').evaluate(el=>{
+        const field=el.querySelector('input').getBoundingClientRect();
+        const button=el.querySelector('button').getBoundingClientRect();
+        return Math.abs(field.bottom-button.bottom)<1&&button.left-field.right>=8;
+      }),'Serial port refresh should align with the input');
       await page.getByRole('button',{name:'Close inspector'}).click();
       await page.waitForTimeout(75);
-      assert.equal(await page.locator('.inspector-content').count(),1,
-        'Inspector contents should remain during closing animation');
+      assert.equal(await page.locator('.inspector-content').count(),0,
+        'Closing an editor releases its stale draft and baseline');
       await page.locator('nav button.nav-link').filter({hasText:'Port Forwarding'}).click({timeout:3000});
       try{await page.getByRole('heading',{name:'Port Forwarding',exact:true}).waitFor({timeout:5000});}
       catch(e){console.log('UI_ERROR_STATE',JSON.stringify(errors),await page.locator('body').innerText().then(x=>x.slice(0,1400)));throw e;}
@@ -395,6 +440,13 @@ const {chromium}=require('playwright-core');
       await enableVault.click();
       await page.getByRole('dialog').getByRole('button',{name:'Enable',exact:true}).click();
       await page.getByRole('button',{name:/Lab SSH/}).waitFor();
+      assert.ok(await page.locator('.vaultwarden-view').evaluate(view=>{
+        const rect=s=>view.querySelector(s).getBoundingClientRect();
+        return rect('.vaultwarden-settings').left-view.getBoundingClientRect().left>=12&&
+          rect('.keychain-workspace').top-rect('.vaultwarden-settings').bottom>=12&&
+          rect('.keychain-entry').top-rect('.keychain-list>.primary-button').bottom>=12&&
+          view.scrollWidth<=view.clientWidth+1;
+      }),'Vaultwarden controls need space on all sides');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth),0,'Enabled Vaultwarden manager must not overflow');
       await page.getByRole('button',{name:/Protected login/}).click();
       assert.equal(await page.getByRole('button',{name:'Move to trash',exact:true}).count(),0);
@@ -412,6 +464,75 @@ const {chromium}=require('playwright-core');
       await page.getByRole('button',{name:'Move to trash',exact:true}).click();
       await page.getByRole('dialog').getByRole('button',{name:'Move to trash',exact:true}).click();
       await page.getByRole('button',{name:/Fixture renamed login/}).waitFor({state:'detached'});
+      await page.getByRole('button',{name:'Lock',exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Continue',exact:true}).click();
+      await page.getByLabel('Vaultwarden server address').waitFor();
+      const loginSubmit=page.locator('.vaultwarden-login button[type=submit]');
+      for(const dock of [false,true]){
+        if(dock)await themesTrigger.click();
+        await page.locator('.vaultwarden-view').evaluate(view=>view.scrollTop=0);
+        const layout=await page.locator('.vaultwarden-login').evaluate(form=>{
+          const box=form.getBoundingClientRect();
+          const settings=form.closest('.vaultwarden-settings').getBoundingClientRect();
+          const view=form.closest('.vaultwarden-view').getBoundingClientRect();
+          if(Math.abs((settings.left-view.left)-(view.right-settings.right))>12||
+            settings.width>821||box.left-settings.left<16||settings.right-box.right<16||
+            settings.left-view.left<12||form.scrollWidth>form.clientWidth+1)return false;
+          const fields=[...form.querySelectorAll('input:not([type=checkbox]),.check-row,button')].map(el=>el.getBoundingClientRect());
+          return fields.every((r,i)=>r.width>=150&&r.left>=box.left-1&&r.right<=box.right+1&&
+            fields.slice(0,i).every(prev=>r.left-prev.right>=12||r.top-prev.bottom>=12));
+        });
+        assert.ok(layout,'Vaultwarden login controls need spacing at '+width+' with dock '+dock);
+        await page.screenshot({path:path.join(outputs,'vault-login-'+width+(dock?'-tools':'')+'.png')});
+        if(dock)await themesTrigger.click();
+      }
+      await loginSubmit.scrollIntoViewIfNeeded();
+      assert.ok(await loginSubmit.evaluate(button=>{
+        const r=button.getBoundingClientRect();
+        return r.bottom<=innerHeight&&r.top>0&&button.contains(document.elementFromPoint(r.x+12,r.y+12));
+      }),'Vaultwarden login must remain reachable on short screens');
+      assert.equal(await page.getByLabel('Vaultwarden server address').inputValue(),'https://vault.example.test');
+      await page.getByLabel('Vaultwarden email').fill('fixture@example.test');
+      await page.getByLabel('Master password',{exact:true}).fill('wrong-fixture');
+      await page.getByRole('button',{name:'Connect to Vaultwarden',exact:true}).click();
+      await page.getByText('Incorrect fixture password',{exact:true}).waitFor();
+      assert.ok(await page.locator('.vaultwarden-settings [role=alert]').evaluate(el=>{
+        const r=el.getBoundingClientRect(),view=el.closest('.vaultwarden-view').getBoundingClientRect();
+        return r.top>=view.top&&r.bottom<=view.bottom;
+      }),'Rejected login must be visible without manual scrolling');
+      assert.equal(await page.getByLabel('Master password',{exact:true}).inputValue(),'');
+      await page.getByLabel('Master password',{exact:true}).fill('fixture-master');
+      const syncVaultLogin=page.getByRole('checkbox',{name:/Sync address, email/});
+      assert.equal(await syncVaultLogin.isChecked(),false);
+      await syncVaultLogin.check();
+      const otp=page.getByLabel('Authenticator code (optional)');
+      await otp.fill('123 456');
+      await page.getByLabel('Vaultwarden server address').fill('https://different.example.test');
+      assert.equal(await page.getByLabel('Master password',{exact:true}).inputValue(),'');
+      assert.equal(await otp.inputValue(),'');
+      assert.equal(await syncVaultLogin.isChecked(),false);
+      assert.equal(await loginSubmit.isEnabled(),false);
+      await page.getByLabel('Vaultwarden server address').fill('https://vault.example.test');
+      await page.getByLabel('Master password',{exact:true}).fill('fixture-master');
+      await syncVaultLogin.check();
+      await otp.fill('123 456');
+      assert.equal(await otp.inputValue(),'123456');
+      await page.getByRole('button',{name:'Connect to Vaultwarden',exact:true}).click();
+      await page.getByRole('button',{name:/Lab SSH/}).waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.__vaultLogin),{
+        server:'https://vault.example.test',email:'fixture@example.test',hasPassword:true,hasCode:true
+      });
+      await page.getByRole('button',{name:'Lock',exact:true}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Continue',exact:true}).click();
+      await page.getByPlaceholder('Saved in Personal').waitFor();
+      assert.equal(await page.getByLabel('Vaultwarden email').inputValue(),'fixture@example.test');
+      assert.equal(await page.getByLabel('Authenticator code (optional)').inputValue(),'');
+      assert.equal(await loginSubmit.isEnabled(),true);
+      await page.getByLabel('Vaultwarden email').fill('other@example.test');
+      assert.equal(await loginSubmit.isEnabled(),false);
+      await page.getByRole('button',{name:'Forget saved login'}).click();
+      await page.getByRole('dialog').getByRole('button',{name:'Forget',exact:true}).click();
+      await page.getByRole('button',{name:'Forget saved login'}).waitFor({state:'detached'});
       await enableVault.click();
       await page.getByRole('button',{name:'Vaultwarden · Off',exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:/Lab SSH/}).count(),0);
@@ -870,6 +991,12 @@ const {chromium}=require('playwright-core');
       await inspector.locator('select').filter({has:page.locator('option[value="WINBOX"]')}).selectOption('WINBOX');
       await inspector.getByLabel('Password',{exact:true}).fill('fixture-winbox-password');
       await inspector.getByLabel('Save encrypted password and sync with my other devices').check();
+      await page.evaluate(()=>{window.__failPasswordOnce=true;});
+      await inspector.getByRole('button',{name:'Save',exact:true}).click();
+      await inspector.locator('.inline-error').filter({hasText:'Profile saved.'}).waitFor();
+      assert.equal(await inspector.locator('.inline-error').textContent(),'Profile saved. Password was not saved. Storage unavailable');
+      assert.equal(await inspector.getByLabel('Password',{exact:true}).inputValue(),'fixture-winbox-password');
+      await page.locator('.host-card').filter({hasText:'Production gateway'}).getByRole('img',{name:'MikroTik RouterOS'}).waitFor();
       await inspector.getByRole('button',{name:'Save',exact:true}).click();
       await page.waitForFunction(()=>window.__winboxPasswordSaved?.matched===true);
       assert.equal(await page.evaluate(()=>window.__winboxPasswordSaved.id),'test-0');

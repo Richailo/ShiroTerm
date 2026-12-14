@@ -12,8 +12,8 @@ const {SyncClient}=require('../../electron/sync.cjs');
 test('real desktop client pairs over verified HTTPS, remembers login, merges changes and restores history',async()=>{
   const certDir=fs.mkdtempSync(path.join(os.tmpdir(),'shiroterm-tls-test-'));
   const keyPath=path.join(certDir,'key.pem'),certPath=path.join(certDir,'cert.pem');
-  const openssl=process.platform==='win32'&&fs.existsSync('C:\\Program Files\\Git\\usr\\bin\\openssl.exe')?
-    'C:\\Program Files\\Git\\usr\\bin\\openssl.exe':'openssl';
+  const openssl=process.platform==='win32'?
+    ['C:\\Program Files\\Git\\mingw64\\bin\\openssl.exe','C:\\Program Files\\Git\\usr\\bin\\openssl.exe'].find(file=>fs.existsSync(file))||'openssl':'openssl';
   execFileSync(openssl,['req','-x509','-newkey','rsa:2048','-nodes','-days','2',
     '-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost',
     '-keyout',keyPath,'-out',certPath],{stdio:'pipe',env:{...process.env,MSYS_NO_PATHCONV:'1'}});

@@ -178,8 +178,14 @@ server container:
 docker compose up -d
 ```
 
-Sign in to the ShiroTerm console, then connect Vaultwarden using your Vaultwarden
+To allow additional HTTPS origins, set `VAULTWARDEN_ALLOWED_URLS` to a comma-separated
+list before restarting the service. Only approved origins can be used.
+Sign in to the ShiroTerm console or use **Keychain → Vaultwarden** in Desktop
+0.4.7 or later. Confirm the prefilled Vaultwarden address or enter another
+approved HTTPS origin. Connect through the trusted Sync Server using your
 email and master password. Authenticator (TOTP) two-factor codes are supported.
+The web console shows login errors below the form and clears the password and
+code after submission. It keeps the address and email available for a retry.
 SSO, WebAuthn and organization item editing are not supported by this adapter.
 New-device verification rules on your Vaultwarden deployment may require an
 administrator to allow the CLI login flow.
@@ -251,8 +257,10 @@ docker compose cp server:/data/backup.sqlite ./backups/shiroterm.sqlite
 
 Choose a new backup filename on later runs; the helper never overwrites a file.
 Store backups outside the Git checkout and protect them like account data.
-Also retain your private `.env` and bootstrap/recovery files securely. Vaultwarden
-master passwords and unlocked session keys are intentionally absent from backups.
+Also retain your private `.env` and bootstrap/recovery files securely. The server
+does not back up plaintext master passwords or unlocked Vaultwarden session keys.
+When users opt in on Desktop 0.4.11 or later, encrypted Personal snapshots and
+their history can contain the encrypted Vaultwarden login, including the master password.
 
 To restore, stop the server first and replace `/data/shiroterm.sqlite` with your
 consistent backup, preserving ownership by UID/GID 1000. Do not copy a live raw
@@ -311,7 +319,7 @@ infrastructure, credentials or external Vaultwarden account is used in CI.
 | `GET /v1/history`, `/v1/history/:revision` | Retained version metadata / envelope |
 | `GET, POST /v1/profile-vaults` | List / create account-private vaults |
 | `/v1/profile-vaults/:id/snapshot`, `/history` | Same versioned APIs scoped to a vault |
-| `/v1/vault/status`, `/items`, `/sync`, `/disconnect` | Optional Vaultwarden session and metadata |
+| `/v1/vault/status`, `/connect`, `/items`, `/sync`, `/disconnect` | Optional Vaultwarden session and metadata |
 | `/v1/vault/password`, `/item/create`, `/item/update` | Authorized login-secret operations |
 
 Desktop requests use `Authorization: Bearer <token>`. Snapshot writes require

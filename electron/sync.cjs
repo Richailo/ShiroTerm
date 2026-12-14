@@ -10,6 +10,7 @@ const envelopeMarkers=['','', '53544b32','53544333','53545034','53545035']; // S
 const profileSchema=data=>data.PasswordSync===true?5:data.WinBoxPasswordSync===true?4:data.ConnectionPresets!==undefined?3:data.SshKeys!==undefined?2:1;
 const envelopeSchema=salt=>Math.max(1,envelopeMarkers.indexOf(salt.subarray(0,4).toString('hex')));
 function preserveSchema(data,existing){
+  if(existing.VaultwardenLogin&&!data.VaultwardenLogin)data.VaultwardenLogin=existing.VaultwardenLogin;
   if(existing.PasswordSync===true)data.PasswordSync=true;
   if(existing.WinBoxPasswordSync===true)data.WinBoxPasswordSync=true;
   for(const key of ['SshKeys','ConnectionPresets'])
@@ -321,7 +322,7 @@ class SyncClient {
     if(body && Buffer.byteLength(body)>1900000)throw Error('Sync payload is too large');
     return new Promise((resolve,reject)=>{
       const req=https.request(uri,{
-        method,...secureOptions,timeout:12000,
+          method,...secureOptions,timeout:resource==='/v1/vault/connect'?120000:12000,
         headers:{'Accept':'application/json',
           ...(body?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}:{}),
           ...(token?{'Authorization':'Bearer '+token}:{})}
@@ -583,7 +584,7 @@ class SyncClient {
     return this.vaultEnabled();
     }finally{this.vaultPreferenceBusy=false;}
   }
-  async vaultRequest(method,resource,payload){
+  async vaultRequest(method,resource,payload,guard){
     this.requireLogin();
     if(!this.vaultEnabled())throw Error('Enable Vaultwarden integration in Keychain first.');
     if(this.vaultPreferenceBusy)throw Error('Vaultwarden integration preference is changing.');
@@ -591,11 +592,14 @@ class SyncClient {
     this.vaultOperations=(this.vaultOperations||0)+1;
     try{
       const sameAccount=()=>this.token===token&&this.user===user&&this.endpoint===endpoint&&this.restoreEpoch===epoch&&this.vaultEnabled();
-      if(resource==='/v1/vault/password'){
+        if(resource==='/v1/vault/password'||resource==='/v1/vault/connect'){
         const capabilities=await this.request('GET','/v1/capabilities');
         if(capabilities.vaultManagement!==1)throw Error('Upgrade ShiroTerm Sync Server to retrieve Vaultwarden passwords safely.');
+          if(resource==='/v1/vault/connect'&&capabilities.vaultConnect!==1)
+            throw Error('Upgrade ShiroTerm Sync Server to 0.3.5 or later to log in here, or use Server console.');
         if(!sameAccount())throw Error('The active Vaultwarden account changed. Reopen the vault.');
       }
+      guard?.();
       const result=await this.request(method,resource,payload);
       if(!sameAccount())throw Error('The active Vaultwarden account changed. Reopen the vault.');
       return result;
@@ -604,9 +608,76 @@ class SyncClient {
   async vaultStatus(){
     if(!this.vaultEnabled())return {enabled:false,configured:false,connected:false,server:this.endpoint,
       account:'',lastSync:0,lastAttempt:0,lastError:'',expiresInSeconds:0,itemCount:0,syncIntervalSeconds:300};
-    return {...await this.vaultRequest('GET','/v1/vault/status'),enabled:true};
+    const status=await this.vaultRequest('GET','/v1/vault/status');
+    const ready=this.loginVaultReady();
+    const record=ready?this.store.config.VaultwardenLogin:null;
+    const saved=record?.blob?this.readVaultLogin(record):null;
+    return {...status,enabled:true,canSyncLogin:ready&&this.autoEnabled,
+      loginVersion:record?.version||'',savedLogin:saved?{server:saved.server,email:saved.email}:null};
+  }
+  loginVaultReady(){
+    return !!(this.vaultEnabled()&&this.passphrase&&!this.baselineInvalid&&this.vaultId==='personal'&&
+      this.store.activeVaultId==='personal'&&this.store.config&&
+      (!this.store.config.KeySyncScope||this.store.config.KeySyncScope===this.keyScope));
+  }
+  readVaultLogin(record){
+    const data=this.decrypt(record.blob,'vaultwarden:'+this.keyScope+':'+record.version);
+    if(typeof data.email!=='string'||!data.email||data.email.length>254||serverOrigin(data.server)!==data.server||
+       typeof data.password!=='string'||!data.password||data.password.length>1024)
+      throw Error('Invalid encrypted Vaultwarden login.');
+    return data;
+  }
+  checkVaultLogin(version,write){
+    if(!this.loginVaultReady()||write&&!this.autoEnabled)
+      throw Error('Unlock Personal and enable synchronization before saving your Vaultwarden login.');
+    if(version!==(this.store.config.VaultwardenLogin?.version||''))
+      throw Error('Vaultwarden login changed. Refresh before continuing.');
+  }
+  saveVaultLogin(expected,login){
+    this.checkVaultLogin(expected,true);
+    const version=crypto.randomUUID();
+    const blob=login?this.encrypt({PasswordSync:true,server:login.server,email:login.email,password:login.password},
+      'vaultwarden:'+this.keyScope+':'+version):null;
+    this.store.commitConfig({...this.store.config,KeySyncScope:this.keyScope,
+      SyncedPasswords:this.store.config.SyncedPasswords||[],VaultwardenLogin:{version,blob}});
+  }
+  forgetVaultLogin(version){
+    if(!version)throw Error('No saved Vaultwarden login.');
+    this.saveVaultLogin(version,null);
   }
   async vaultSync(){return this.vaultRequest('POST','/v1/vault/sync',{});}
+  async vaultConnect(input){
+    const useSaved=input?.useSaved===true,save=input?.syncLogin===true;
+    const expected=input?.loginVersion,phrase=this.passphrase;
+    const guard=()=>{
+      if(this.passphrase!==phrase)throw Error('Personal vault changed. Refresh before continuing.');
+      this.checkVaultLogin(expected,save);
+    };
+    if(useSaved||save)guard();
+    if(useSaved){
+      const record=this.store.config.VaultwardenLogin;
+      if(!record?.blob||save||input.password)throw Error('Select one Vaultwarden sign-in method.');
+      const saved=this.readVaultLogin(record);
+      if(saved.server!==input.server||saved.email!==input.email)
+        throw Error('The saved login belongs to a different Vaultwarden address or email.');
+      input={...input,password:saved.password};
+    }
+    if(!input||typeof input.email!=='string'||!input.email.trim()||input.email.length>254||
+       typeof input.password!=='string'||!input.password||input.password.length>1024||
+       (input.code!==undefined&&(typeof input.code!=='string'||!/^([0-9]{6,12})?$/.test(input.code))))
+      throw Error('Enter your Vaultwarden email, master password and optional authenticator code.');
+    const server=serverOrigin(input.server);
+    const email=input.email.trim();
+    const result=await this.vaultRequest('POST','/v1/vault/connect',
+      {server,email,password:input.password,code:input.code||''},useSaved||save?guard:undefined);
+    if(save){
+      guard();
+      if(!result.connected||result.server!==server||result.account!==email)
+        throw Error('Could not verify the connected Vaultwarden account. Login was not saved.');
+      this.saveVaultLogin(expected,{server,email,password:input.password});
+    }
+    return result;
+  }
   async vaultItems(){return this.vaultRequest('GET','/v1/vault/items');}
   async vaultDisconnect(){return this.vaultRequest('POST','/v1/vault/disconnect',{});}
   async vaultPassword(itemId,expectedUsername){if(typeof expectedUsername!=='string'||!expectedUsername)throw Error('A linked Vaultwarden username is required.');const response=await this.vaultRequest('POST','/v1/vault/password',{itemId,expectedUsername});return response.password;}
@@ -625,7 +696,7 @@ class SyncClient {
     const prefix=version===5?'shiroterm-credential-profile-v5:':version===4?'shiroterm-password-profile-v4:':version===2?'shiroterm-key-profile-v2:':'shiroterm-connection-profile-v3:';
     return Buffer.from(prefix+JSON.stringify([this.user,this.vaultId]));
   }
-  encrypt(data) {
+  encrypt(data,purpose='') {
     if(!this.passphrase)throw Error('Profile encryption is locked');
     const version=profileSchema(data);
     let salt;
@@ -636,20 +707,21 @@ class SyncClient {
     const key=crypto.scryptSync(this.passphrase,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
     const cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
     try{
-      if(version>1)cipher.setAAD(this.envelopeContext(version));
+      if(version>1)cipher.setAAD(purpose?Buffer.from(purpose):this.envelopeContext(version));
       const body=Buffer.concat([cipher.update(JSON.stringify(data),'utf8'),cipher.final()]);
       return {salt:salt.toString('base64'),iv:iv.toString('base64'),
         tag:cipher.getAuthTag().toString('base64'),data:body.toString('base64')};
     }finally{key.fill(0);}
   }
-  decrypt(blob) {
+  decrypt(blob,purpose='') {
     if(!this.passphrase)throw Error('Profile encryption is locked');
     const salt=Buffer.from(blob.salt,'base64'),iv=Buffer.from(blob.iv,'base64');
     const key=crypto.scryptSync(this.passphrase,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
     try{
       const decipher=crypto.createDecipheriv('aes-256-gcm',key,iv);
       const version=envelopeSchema(salt);
-      if(version>1)decipher.setAAD(this.envelopeContext(version));
+      if(purpose&&version!==5)throw Error('Invalid encrypted login format.');
+      if(version>1)decipher.setAAD(purpose?Buffer.from(purpose):this.envelopeContext(version));
       decipher.setAuthTag(Buffer.from(blob.tag,'base64'));
       const plaintext=Buffer.concat([decipher.update(Buffer.from(blob.data,'base64')),decipher.final()]);
       try{
@@ -674,12 +746,18 @@ class SyncClient {
       ({...h,...(ids.has(KeyId)?{KeyId}:{}),...(syncedPasswords?.has('host:'+h.Id)?{PasswordAuth:syncedPasswords.get('host:'+h.Id)}:{}),...(h.Protocol==='WINBOX'&&passwords?.has(h.Id)?{WinBoxAuth:passwords.get(h.Id)}:{})})),
       ...(passwords!==null||this.baseline?.WinBoxPasswordSync===true?{WinBoxPasswordSync:true}:{}),
       ...(syncedPasswords!==null||this.baseline?.PasswordSync===true?{PasswordSync:true}:{}),
+      ...(this.store.config?.VaultwardenLogin?{VaultwardenLogin:this.store.config.VaultwardenLogin,PasswordSync:true}:{}),
       Folders:local.Folders,Credentials:local.Credentials.map(({HasStoredPassword,PasswordVersion,LocalVaultId,...c})=>({...c,...(syncedPasswords?.has('credential:'+c.Id)?{PasswordAuth:syncedPasswords.get('credential:'+c.Id)}:{})})),
       Macros:local.Macros,ThemePreferences:themePreferences,imported:true,
       ...(includesConnections?{ConnectionPresets:local.ConnectionPresets??[]}:{}),
       ...(keys.length||this.baseline?.SshKeys!==undefined?{SshKeys:keys}:{})};
   }
   prepareLocal(data){
+    if(data.VaultwardenLogin!==undefined){
+      if(this.vaultId!=='personal'||data.PasswordSync!==true||!data.VaultwardenLogin)
+        throw Error('Vaultwarden sign-in is only available in Personal.');
+      if(data.VaultwardenLogin.blob!==null)this.readVaultLogin(data.VaultwardenLogin);
+    }
     return this.store.prepareSynced?.(data,profileSchema(data)>1?this.keyScope:undefined);
   }
   applyLocal(data,prepared){
@@ -769,6 +847,13 @@ class SyncClient {
       // Keep the existing server theme on first contact instead of treating defaults as edits.
       const base=before||emptyProfile();
       const initialLocal=before||!remote.blob?local:{...local,ThemePreferences:theirs.ThemePreferences??null};
+      // An edit during GET invalidates the snapshot, including any apparent conflict.
+      const retryLocalEdit=()=>{
+        this.autoState='retrying';this.autoError='';this.autoConflicts=[];
+        this.retryAt=Date.now()+1000;
+        return {...this.status(),changedLocal:false};
+      };
+      if(!equal(local,this.snapshot(themePreferences)))return retryLocalEdit();
       const {merged,conflicts}=mergeProfiles(base,initialLocal,theirs);
       if(conflicts.length){
         this.autoConflicts=conflicts;this.autoState='conflict';
@@ -776,9 +861,6 @@ class SyncClient {
         this.lastConflictRevision=remote.revision;
         return {...this.status(),changedLocal:false};
       }
-      // The user may have edited a host while the server request was in flight.
-      if(!equal(local,this.snapshot(themePreferences)))
-        throw Error('Local profiles changed during sync. Retrying on next check.');
       const remoteNeedsWrite=!remote.blob||!equal(merged,theirs);
       const localNeedsApply=!equal(merged,local);
       // Validate before writing; prepare again at commit time to keep device-only settings.
@@ -787,7 +869,7 @@ class SyncClient {
       if(remoteNeedsWrite){
         await this.requireConnectionProtocol(merged);
         if(this.keyScope!==scope||this.token!==token)return this.status();
-        if(!equal(local,this.snapshot(themePreferences)))throw Error('Local profiles changed during sync. Retrying.');
+        if(!equal(local,this.snapshot(themePreferences)))return retryLocalEdit();
         this.store.bindKeySyncScope?.(scope);
         const saved=await this.request('PUT',this.snapshotPath,{
           expected_revision:remote.revision,blob:this.encrypt(merged)});

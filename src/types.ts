@@ -30,7 +30,7 @@ export interface SshKey {Id:string;Name:string;Algorithm:string;PublicKey:string
 export interface SshKeyInput {Name:string;synced:boolean;syncPassphrase:boolean;passphrase:string}
 export interface Profiles {Sessions:Host[];Folders:Folder[];Credentials:Credential[];Macros:Snippet[];
   SshKeys?:SshKey[];ConnectionPresets?:SerialPreset[];imported:boolean}
-export interface VaultServerStatus {enabled?:boolean;configured:boolean;connected:boolean;server:string;account:string;lastSync:number;lastAttempt:number;lastError:string;expiresInSeconds:number;itemCount:number;syncIntervalSeconds:number}
+export interface VaultServerStatus {enabled?:boolean;configured:boolean;connected:boolean;server:string;account:string;lastSync:number;lastAttempt:number;lastError:string;expiresInSeconds:number;itemCount:number;syncIntervalSeconds:number;canSyncLogin?:boolean;loginVersion?:string;savedLogin?:{server:string;email:string}|null}
 export interface VaultServerItem {id:string;name:string;username:string;revisionDate:string;organization:boolean;reprompt?:boolean}
 export interface VaultWriteResult {id:string;name:string;revisionDate:string}
 export interface ProfileVault {id:string;name:string;kind:'personal'|'private';revision:number;updated:number;created:number}
@@ -128,6 +128,8 @@ export interface ShiroBridge {
   vaultSetEnabled(enabled:boolean):Promise<boolean>;
   vaultDeleteItem(input:{itemId:string;expectedRevision:string}):Promise<{deleted:boolean;id:string}>;
   vaultStatus():Promise<VaultServerStatus>;
+  vaultConnect(input:{server:string;email:string;password:string;code?:string;syncLogin?:boolean;useSaved?:boolean;loginVersion?:string}):Promise<VaultServerStatus>;
+  vaultForgetLogin(version:string):Promise<void>;
   vaultRefresh():Promise<VaultServerStatus>;
   vaultItems():Promise<{items:VaultServerItem[]}>;
   vaultDisconnect():Promise<VaultServerStatus>;
@@ -136,7 +138,7 @@ export interface ShiroBridge {
   saveHost(host:Host,expected?:Host|null):Promise<Host>;
   saveCredential(item:Credential,expected?:Credential|null):Promise<Credential>;
   removeCredential(id:string,expected?:Credential|null):Promise<boolean>;
-  saveCredentialPassword(id:string,password:string):Promise<boolean>;
+  saveCredentialPassword(id:string,password:string,expected:Credential):Promise<boolean>;
   saveSnippet(item:Snippet,expected?:Snippet|null):Promise<Snippet>;
   removeSnippet(id:string,expected?:Snippet|null):Promise<void>;
   listActivity():Promise<ActivityRecord[]>;
@@ -148,7 +150,7 @@ export interface ShiroBridge {
   removeHost(id:string,expected?:Host|null):Promise<boolean>;
   promoteLocalPassword(kind:'host'|'credential',id:string,expected:Host|Credential):Promise<string>;
   saveSyncedPassword(kind:'host'|'credential',id:string,password:string,version:string,expected:Host|Credential):Promise<string>;
-  savePassword(id:string,pw:string):Promise<boolean>;
+  savePassword(id:string,pw:string,expected:Host):Promise<boolean>;
   selectKey():Promise<string>;
   connect(args:{id:string;password?:string;keyPassphrase?:string;jumpPassphrase?:string;cols?:number;rows?:number;sessionId?:string}):Promise<{sessionId:string}>;
   openRdp(id:string):Promise<{address:string;external:true;client?:string;processId:number|null}>;

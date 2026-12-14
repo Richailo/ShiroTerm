@@ -49,9 +49,17 @@ async function api(route,body){
   }
   return data;
 }
-async function action(control,task){
-  control.disabled=true;notice('');
-  try{await task();}catch(error){notice(error.message||'The server could not complete this request.',true);}
+function vaultFeedback(message,error=false){
+  const feedback=$('vault-feedback');
+  feedback.textContent=message;feedback.classList.toggle('error',error);feedback.hidden=!message;
+  if(message)feedback.scrollIntoView({block:'nearest'});
+}
+async function action(control,task,report=notice){
+  control.disabled=true;report('');
+  try{await task();}catch(error){
+    const show=session.authenticated?report:notice;
+    show(error.message||'The server could not complete this request.',true);
+  }
   finally{control.disabled=false;}
 }
 function row(title,detail,label,task){
@@ -69,6 +77,8 @@ function renderSession(){
   $('admin-panel').hidden=!session.admin;
   $('updates-panel').hidden=!session.admin;
   if(!session.authenticated){
+    vaultFeedback('');$('vault-form').reset();$('vault-form').hidden=true;
+    $('lock-vault').hidden=true;$('vault-state').textContent='';
     for(const id of ['devices','users','vaults','history-vault','vault-history'])$(id).replaceChildren();
     $('history-current').textContent='';historyVersion=null;historyGeneration++;vaultListKey='';
     for(const input of document.querySelectorAll('input[type=password]'))input.value='';
@@ -136,11 +146,17 @@ $('history-vault').addEventListener('change',()=>{
 });
 setInterval(()=>{if(session.authenticated)void refreshVaults().catch(()=>{});},3000);
 async function refreshVault(){
+  const current=session;
   const data=await api('/console/api/vault/status');
+  if(current!==session||!session.authenticated)return;
+  const form=$('vault-form'),showForm=data.configured&&!data.connected;
+  if(form.hidden&&showForm)form.elements.server.value=data.server||'';
+  if(!form.hidden&&!showForm)form.reset();
+  if(form.hidden===showForm||!data.configured)vaultFeedback('');
   $('vault-state').textContent=!data.configured?'Vaultwarden is optional and has not been enabled by this server’s administrator.':
     data.connected?'Connected as '+data.account+' · '+data.itemCount+' logins · locks in '+Math.ceil(data.expiresInSeconds/60)+' minutes':
-      'Connect your Vaultwarden account to use its saved SSH credentials in ShiroTerm.';
-  $('vault-form').hidden=!data.configured||data.connected;$('lock-vault').hidden=!data.connected;
+      'Use an HTTPS address approved by your Sync Server administrator.';
+  form.hidden=!showForm;$('lock-vault').hidden=!data.connected;
 }
 async function refreshUsers(){
   if(!session.admin)return;
@@ -213,13 +229,14 @@ $('refresh-devices').addEventListener('click',event=>void action(event.currentTa
 $('vault-form').addEventListener('submit',event=>{
   event.preventDefault();const form=event.currentTarget;
   void action(form.querySelector('button'),async()=>{
-    const input=Object.fromEntries(new FormData(form));form.reset();
-    await api('/console/api/vault/connect',input);await refreshVault();notice('Vaultwarden connected.');
-  });
+    const input=Object.fromEntries(new FormData(form));
+    form.elements.password.value='';form.elements.code.value='';
+    await api('/console/api/vault/connect',input);form.reset();await refreshVault();vaultFeedback('Vaultwarden connected.');
+  },vaultFeedback);
 });
 $('lock-vault').addEventListener('click',event=>void action(event.currentTarget,async()=>{
-  await api('/console/api/vault/disconnect',{});await refreshVault();notice('Vaultwarden locked for all your connected desktops.');
-}));
+  await api('/console/api/vault/disconnect',{});await refreshVault();vaultFeedback('Vaultwarden locked for all your connected desktops.');
+},vaultFeedback));
 $('user-form').addEventListener('submit',event=>{
   event.preventDefault();const form=event.currentTarget;
   void action(form.querySelector('button'),async()=>{

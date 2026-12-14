@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {ExternalLink,KeyRound,Lock,Plus,RefreshCw,Save,Search,ShieldCheck,Trash2} from 'lucide-react';
+import {Cloud,ExternalLink,Globe,Info,KeyRound,Lock,Mail,Plus,RefreshCw,Save,Search,ShieldCheck,Smartphone,Trash2} from 'lucide-react';
 import type {Credential,VaultServerItem,VaultServerStatus} from '../types';
 import {confirmAction} from '../dialogs';
 
@@ -15,9 +15,28 @@ export default function VaultwardenManager({status,enabledPreference,loadError,i
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [message,setMessage]=useState('');
+  const [server,setServer]=useState('');
+  const [email,setEmail]=useState('');
+  const [masterPassword,setMasterPassword]=useState('');
+  const [connecting,setConnecting]=useState(false);
+  const [syncLogin,setSyncLogin]=useState(false);
+  const saved=status?.savedLogin;
+  const useSaved=!!saved&&!masterPassword&&server===saved.server&&email===saved.email;
+  const [code,setCode]=useState('');
+  const resetLogin=()=>{
+    setMasterPassword('');setCode('');setSyncLogin(false);setError('');setMessage('');
+  };
   const mounted=useRef(true);
+  const feedback=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(error||message)feedback.current?.scrollIntoView({block:'nearest'});
+  },[error,message]);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const scope=status?.account||'';
+  useEffect(()=>{
+    setServer(saved?.server||status?.server||'');setEmail(saved?.email||'');
+    resetLogin();
+  },[enabledPreference,status?.connected,scope,status?.server,status?.loginVersion,saved?.email,saved?.server]);
   useEffect(()=>{setDraft(null);setQuery('');setError('');setMessage('');},[enabledPreference,status?.connected,scope]);
   const run=async(task:()=>Promise<void>)=>{
     if(busy)return;
@@ -36,6 +55,18 @@ export default function VaultwardenManager({status,enabledPreference,loadError,i
   const toggle=()=>void run(async()=>{
     if(!enabled&&!await confirmAction('Enable Vaultwarden via ShiroTerm Sync Server? The server can decrypt the unlocked vault. This is separate from ShiroTerm end-to-end encrypted profile sync.','Enable Vaultwarden','Enable'))return;
     await window.shiro.vaultSetEnabled(!enabled);setDraft(null);await refresh();
+  });
+  const connect=()=>void run(async()=>{
+    const save=!!status?.canSyncLogin&&syncLogin&&!useSaved;
+    if(save&&saved&&!await confirmAction('Replace the saved Vaultwarden login in Personal on all synchronized devices?'))return;
+    const input={server:server.trim(),email:email.trim(),password:masterPassword,code:code.trim(),
+      syncLogin:save,useSaved,loginVersion:status?.loginVersion||''};
+    setMasterPassword('');setCode('');
+    setConnecting(true);
+    try{
+      await window.shiro.vaultConnect(input);
+      await refresh();setMessage('Vaultwarden connected.');
+    }finally{setConnecting(false);}
   });
   const save=()=>void run(async()=>{
     if(!draft||!editable||!draft.name.trim()||!draft.username.trim()||(!selected&&!draft.password))return;
@@ -64,27 +95,72 @@ export default function VaultwardenManager({status,enabledPreference,loadError,i
     await onChange();setMessage('Linked to Keychain. Select the credential in your SSH/SFTP host settings.');
   });
   const visible=items.filter(item=>(item.name+' '+item.username).toLocaleLowerCase().includes(query.toLocaleLowerCase().trim()));
-  return <>
-    <div className="keychain-fields">
-      <label className="check-row"><input type="checkbox" checked={enabled} disabled={busy||enabledPreference===null}
-        onChange={toggle}/> Enable Vaultwarden integration</label>
-      {enabledPreference===null&&<button className="secondary-button" disabled={busy} onClick={()=>void run(refresh)}><RefreshCw size={15}/> Retry status</button>}
-      {loadError&&<div className="inline-error" role="alert">{loadError}</div>}
-      <p className="info-note">Off by default on each device and Sync account. Disabling here does not lock other devices. Unlock in the trusted Sync Server console. The server handles decrypted Vaultwarden credentials; this is not ShiroTerm E2EE storage.</p>
-      {enabled&&<>
-        <div className="keychain-vault-status">
-          <ShieldCheck size={17}/><span>{connected?'Connected as '+scope:status===null?'Server status unavailable':status.configured?'Vault locked':'Vaultwarden is not configured on the server'}</span>
-          <button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{if(connected)await window.shiro.vaultRefresh();await refresh();})}><RefreshCw size={15}/> Refresh</button>
-          <button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{await window.shiro.syncOpenConsole();})}><ExternalLink size={15}/> Server console</button>
+  return <div className={'vaultwarden-view'+(connected?' is-connected':'')}>
+    <div className="vaultwarden-settings keychain-fields">
+      <header className="vaultwarden-heading">
+        <div className="vaultwarden-identity">
+          <span className="vaultwarden-mark"><ShieldCheck size={24}/></span>
+          <div><h3>Vaultwarden</h3>
+            <span className="vaultwarden-state">{enabledPreference===null?'Status unavailable':!enabled?'Disabled on this device':
+              connected?'Connected as '+scope:status===null?'Server status unavailable':status.configured?'Vault locked':'Not configured on the Sync Server'}</span>
+          </div>
+        </div>
+        <label className="vaultwarden-toggle">
+          <input type="checkbox" aria-label="Enable Vaultwarden integration" checked={enabled} disabled={busy||enabledPreference===null} onChange={toggle}/>
+          <span>{enabled?'Enabled':'Enable integration'}</span>
+        </label>
+        {enabled&&<div className="vaultwarden-actions">
+          <button type="button" className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{if(connected)await window.shiro.vaultRefresh();await refresh();})}><RefreshCw size={15}/> Refresh</button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{await window.shiro.syncOpenConsole();})}><ExternalLink size={15}/> Server console</button>
           {connected&&<button className="secondary-button" disabled={busy} onClick={()=>void run(async()=>{
             if(!await confirmAction('Lock Vaultwarden for this Sync account on all connected devices?'))return;
             await window.shiro.vaultDisconnect();setDraft(null);await refresh();
           })}><Lock size={15}/> Lock</button>}
-        </div>
-        {!connected&&<p className="info-note">Open Server console, unlock Vaultwarden there, then refresh. No master password is saved by this desktop.</p>}
+        </div>}
+      </header>
+      {enabledPreference===null&&<button className="secondary-button" disabled={busy} onClick={()=>void run(refresh)}><RefreshCw size={15}/> Retry status</button>}
+      {loadError&&<div className="inline-error" role="alert">{loadError}</div>}
+      {(!enabled||connected)&&<p className="info-note">Your Sync Server receives the master password during login and can read the unlocked vault.</p>}
+      {enabled&&<>
+        {saved&&<div className="keychain-vault-status">
+          <KeyRound size={17}/><span>Saved in Personal · {saved.email} · {saved.server}</span>
+          <button type="button" className="secondary-button" disabled={busy||!status?.canSyncLogin} onClick={()=>void run(async()=>{
+            if(!await confirmAction('Remove this login from Personal on synced devices? Encrypted history may retain earlier copies. This does not lock Vaultwarden.','Forget saved login','Forget'))return;
+            await window.shiro.vaultForgetLogin(status!.loginVersion!);await refresh();
+          })}><Trash2 size={15}/> Forget saved login</button>
+        </div>}
+        {!connected&&<form className="keychain-fields vaultwarden-login" onSubmit={event=>{event.preventDefault();connect();}}>
+          <label>Vaultwarden server address<span className="vaultwarden-input"><Globe size={16}/><input type="url" required value={server} disabled={busy}
+            maxLength={2048} placeholder="https://vault.example.com" autoComplete="url"
+            onChange={event=>{setServer(event.target.value);resetLogin();}}/></span></label>
+          <label>Vaultwarden email<span className="vaultwarden-input"><Mail size={16}/><input type="email" required value={email} disabled={busy}
+            maxLength={254} autoComplete="username" placeholder="you@example.com" onChange={event=>{setEmail(event.target.value);resetLogin();}}/></span></label>
+          <label>Master password<span className="vaultwarden-input"><KeyRound size={16}/><input type="password" required={!useSaved} value={masterPassword} disabled={busy}
+            placeholder={useSaved?'Saved in Personal':'Enter master password'}
+            maxLength={1024} autoComplete="off" onChange={event=>{setMasterPassword(event.target.value);setError('');}}/></span></label>
+          <label><span>Authenticator code <span className="vaultwarden-optional">(optional)</span></span><span className="vaultwarden-input"><Smartphone size={16}/><input value={code} disabled={busy} maxLength={12} placeholder="One-time code"
+            inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6,12}"
+            onChange={event=>{setCode(event.target.value.replace(/[\s-]/g,''));setError('');}}/></span></label>
+          <div className="vaultwarden-sync">
+          <Cloud size={21} aria-hidden="true"/>
+          <div>
+          {!useSaved&&<label className="check-row"><input type="checkbox" aria-describedby="vault-sync-help" checked={syncLogin&&!!status?.canSyncLogin}
+            disabled={busy||!status?.canSyncLogin} onChange={event=>setSyncLogin(event.target.checked)}/>
+            <span>Sync address, email and master password in Personal</span></label>}
+          <p className="info-note" id="vault-sync-help">{useSaved?'Using the login saved in Personal. Enter a password to use it instead.':
+            status?.canSyncLogin?'End-to-end encrypted across your devices. Your 2FA code is never saved.':
+            'Unlock Personal, enable automatic sync and click Refresh to save your login.'}</p>
+          </div>
+          </div>
+          <footer className="vaultwarden-footer">
+          <p className="info-note"><Info size={16} aria-hidden="true"/>Your Sync Server receives the master password during login and can read the unlocked vault.</p>
+          <button type="submit" className="primary-button" disabled={busy||!server.trim()||!email.trim()||(!masterPassword&&!useSaved)}>
+            <Lock size={15}/>{connecting?'Connecting…':'Connect to Vaultwarden'}</button>
+          </footer>
+        </form>}
       </>}
-      {error&&<div role="alert" className="inline-error">{error}</div>}
-      {message&&<div role="status" className="save-success">{message}</div>}
+      {error&&<div ref={feedback} role="alert" className="inline-error">{error}</div>}
+      {message&&<div ref={feedback} role="status" className="save-success">{message}</div>}
     </div>
     {connected&&<div className="keychain-workspace">
       <aside className="keychain-list">
@@ -117,5 +193,5 @@ export default function VaultwardenManager({status,enabledPreference,loadError,i
         </div>:<div className="keychain-empty-center"><KeyRound size={28}/><strong>Select a Vaultwarden login</strong></div>}
       </div>
     </div>}
-  </>;
+  </div>;
 }
