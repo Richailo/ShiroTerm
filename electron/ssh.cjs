@@ -1,5 +1,8 @@
 'use strict';
 const {Client}=require('ssh2');
+const {DEFAULT_KEX,DEFAULT_SERVER_HOST_KEY}=require('ssh2/lib/protocol/constants');
+const {names:kem}=require('./ssh-pq-kex.cjs');
+const {names:signatures}=require('./ssh-pq-keys.cjs');
 const {loadPrivateKey}=require('./ssh-auth.cjs');
 const {probe}=require('./host-detection.cjs');
 const {action:sftpAction,folderPath}=require('./sftp-actions.cjs');
@@ -63,6 +66,10 @@ class Connections {
     const credentials=this.store.passwordForHost(profile,password);
     const options={
       host:profile.Host,port:profile.Port,username,
+      algorithms:{
+        kex:profile.RequireHybridKex?[kem[0]]:[...kem,...DEFAULT_KEX],
+        serverHostKey:profile.RequirePqHostKey?[...signatures]:[...signatures,...DEFAULT_SERVER_HOST_KEY]
+      },
       readyTimeout:15000,
       keepaliveInterval:Math.max(5,Number(profile.SshKeepAliveSeconds)||30)*1000,
       keepaliveCountMax:3,hostHash:'sha256',
@@ -79,8 +86,10 @@ class Connections {
       const material=profile.KeyId?this.store.sshKeyAuthentication(profile.KeyId,keyPassphrase):
         loadPrivateKey(key,keyPassphrase);
       if(material.privateKey.isPrivateKey?.()){
-        options.authHandler=['none',...(credentials?['password']:[]),
-          {type:'publickey',username,key:material.privateKey},...(credentials?['keyboard-interactive']:[])];
+        const keyAuth={type:'publickey',username,key:material.privateKey};
+        options.authHandler=signatures.includes(material.privateKey.type)?
+          ['none',keyAuth,...(credentials?['password','keyboard-interactive']:[])]:
+          ['none',...(credentials?['password']:[]),keyAuth,...(credentials?['keyboard-interactive']:[])];
       }else Object.assign(options,material);
     }
     return options;
@@ -195,6 +204,11 @@ class Connections {
       rows:Math.max(5,Math.min(200,rows|0))
     };
     this.sessions.set(sessionId,record);
+    const reportHandshake=jump=>({kex,serverHostKey})=>{
+      if(!record.closing&&this.sessions.get(sessionId)===record)
+        this.emit('handshake',{sessionId,jump,kex,serverHostKey});
+    };
+    client.on('handshake',reportHandshake(false));
     let finished=false;
     const fail=err=>{
       if(finished||record.closing)return;
@@ -279,6 +293,7 @@ class Connections {
       return {sessionId};
     }
     const gateway=new Client();
+    gateway.on('handshake',reportHandshake(true));
     if(gatewayOptions?.password)
       gateway.on('keyboard-interactive',
         interactive(gatewayOptions.password));

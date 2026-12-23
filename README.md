@@ -206,7 +206,24 @@ credentials, private keys and connection metadata from attachments.
 licenses and trademark acknowledgments.
 ## SSH Keys and signed updates
 
-Open **Keychain → SSH Keys** to generate Ed25519, RSA 3072 or ECDSA P-256
+SSH and SFTP prefer `mlkem768x25519-sha256` (RFC 10042) and
+`ssh-mldsa44-ed25519`. Older hosts can still negotiate classic algorithms.
+Hover over the session indicator to inspect the negotiated exchange and host
+key for the target and gateway. The indicator describes transport security.
+User authentication depends on the selected key and any configured password.
+
+Under **Advanced**, require hybrid exchange or an ML-DSA host key independently
+for each host, including gateways. Verify a changed host fingerprint through
+a trusted channel before accepting it. Upgrade every synced client to 0.5.0
+before syncing new keys. Test a new login without password fallback in a
+second session before retiring old keys.
+
+Standalone methods are experimental. The SSH formats follow
+draft-harrison-sshm-mlkem-04 (512, 768 and 1024) and draft-sfluhrer-ssh-mldsa-08
+(44, 65 and 87). Both peers must implement compatible drafts. ML-DSA private
+keys use a seed in an OpenSSH container. The hybrid format uses two seeds.
+
+Open **Keychain → SSH Keys** to generate hybrid or standalone ML-DSA, Ed25519, RSA 3072 or ECDSA P-256
 keys, or import an OpenSSH, PEM (including PKCS#8), or PuTTY PPK v2/v3
 key. Import and generation run in memory. Private materials are stored
 using the system credential store. On Linux, unlock a supported OS keyring.

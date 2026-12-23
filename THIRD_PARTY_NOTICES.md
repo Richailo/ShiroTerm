@@ -2,7 +2,9 @@
 
 ShiroTerm uses Electron (MIT, with Chromium and other third-party components),
 React (MIT), xterm.js and its fit addon (MIT), ssh2 (MIT), Lucide (ISC), and
-Simple Icons (CC0-1.0). Dependency license files remain in the packaged
+Simple Icons (CC0-1.0). The postinstall script adapts ssh2 1.17.0 for SSH
+post-quantum negotiation. @noble/post-quantum, @noble/hashes, @noble/curves
+and @noble/ciphers are MIT licensed. Dependency license files remain in the packaged
 node_modules. Electron's LICENSE and LICENSES.chromium.html are distributed
 beside the application executable. Development tooling is listed in package.json.
 

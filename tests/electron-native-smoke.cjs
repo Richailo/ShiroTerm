@@ -32,7 +32,7 @@ const {createSftpFixture}=require('./helpers/sftp-fixture.cjs');
   let received=[];
   let reportShellReady;
   const shellReady=new Promise(resolve=>{reportShellReady=resolve;});
-  const server=new Server({hostKeys:[privateKey]},client=>{
+  const server=new Server({hostKeys:[privateKey],algorithms:{kex:['mlkem768x25519-sha256']}},client=>{
     clients.add(client);
     client.on('close',()=>clients.delete(client));
     client.on('authentication',ctx=>{

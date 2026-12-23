@@ -2,7 +2,7 @@
 
 // Only the algorithm and base64 public blob can reach the POSIX shell.
 function installPublicKey(client,publicKey){
-  if(!/^(?:ssh-(?:ed25519|rsa)|ecdsa-sha2-nistp(?:256|384|521)) [A-Za-z0-9+/]+={0,2}$/.test(publicKey))
+  if(!/^(?:ssh-(?:ed25519|rsa|mldsa44-ed25519|mldsa-(?:44|65|87))|ecdsa-sha2-nistp(?:256|384|521)) [A-Za-z0-9+/]+={0,2}$/.test(publicKey))
     throw Error('Invalid public key for authorized_keys.');
   const [algorithm,blob]=publicKey.split(' ');
   const command=[

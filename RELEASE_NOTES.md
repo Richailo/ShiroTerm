@@ -1,3 +1,10 @@
+ShiroTerm 0.5.0 - Post-quantum SSH and SFTP
+
+- Prefer hybrid ML-KEM-768 + X25519 automatically. Older servers can still connect using classic exchange.
+- Inspect negotiated key exchange and server identity algorithms in the session bar. Require hybrid exchange and ML-DSA host keys independently in Advanced, including on jump hosts.
+- Generate, import, export and sync hybrid ML-DSA-44 + Ed25519 keys in Keychain. Standalone ML-KEM (512, 768, 1024) and ML-DSA (44, 65, 87) use experimental SSH drafts.
+- Update all synced clients before adding new key types. Verify any changed host fingerprint independently and test a second login before retiring existing credentials.
+
 ShiroTerm 0.4.13 - Vaultwarden sign-in and Keychain
 
 - Connect from Keychain with ShiroTerm Sync Server 0.3.5 or later. The server receives the master password at sign-in and can read the unlocked vault.

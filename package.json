@@ -1,10 +1,11 @@
 {
   "name": "shiroterm-next",
-  "version": "0.4.13",
+  "version": "0.5.0",
   "private": true,
   "description": "Cross-platform SSH terminal and SFTP file manager for Windows and Linux",
   "main": "electron/main.cjs",
   "scripts": {
+    "postinstall": "node tools/ssh2-pq.cjs",
     "native:build": "node tools/build-native.cjs",
     "predev": "npm run native:build",
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron . --dev\"",
@@ -23,13 +24,14 @@
     "test:sync-tls": "node tests/electron-sync-tls-smoke.cjs"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.7.1",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "lucide-react": "^0.468.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "simple-icons": "^16.36.0",
-    "ssh2": "^1.17.0"
+    "ssh2": "1.17.0"
   },
   "devDependencies": {
     "@electron/packager": "^18.3.6",

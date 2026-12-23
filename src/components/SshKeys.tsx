@@ -4,6 +4,8 @@ import type {Host,Session,SshKey,SshKeyInput} from '../types';
 
 const empty={Name:'',algorithm:'ed25519',synced:true,syncPassphrase:false,passphrase:''};
 const algorithmName=(algorithm:string)=>algorithm==='ssh-ed25519'?'Ed25519':
+  algorithm==='ssh-mldsa44-ed25519'?'ML-DSA-44 + Ed25519':
+  algorithm.startsWith('ssh-mldsa-')?'ML-DSA-'+algorithm.slice(-2):
   algorithm==='ssh-rsa'?'RSA':algorithm.replace('ecdsa-sha2-nistp','ECDSA P-');
 export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];hosts:Host[];
   sessions:Session[];onChange:()=>Promise<void>}){
@@ -76,7 +78,11 @@ export default function SshKeys({keys,hosts,sessions,onChange}:{keys:SshKey[];ho
             <label>Name<input required maxLength={128} value={input.Name} onChange={e=>update({Name:e.target.value})}/></label>
             {mode==='generate'&&<label>Algorithm<select value={input.algorithm} onChange={e=>update({algorithm:e.target.value})}>
               <option value="ed25519">Ed25519</option><option value="rsa">RSA 3072</option><option value="ecdsa">ECDSA P-256</option>
+              <option value="ssh-mldsa44-ed25519">ML-DSA-44 + Ed25519 (hybrid)</option>
+              {[44,65,87].map(level=><option key={level} value={'ssh-mldsa-'+level}>ML-DSA-{level} (draft)</option>)}
             </select></label>}
+            {mode==='generate'&&input.algorithm.startsWith('ssh-mldsa')&&<p className="info-note">
+              Update all synced devices to ShiroTerm 0.5.0 or later. Test the new key on the server before retiring your current key.</p>}
             <label>Storage<select value={input.synced?'sync':'local'}
               onChange={e=>update({synced:e.target.value==='sync',syncPassphrase:false})}>
               <option value="local">This device</option><option value="sync">Sync in this vault</option>

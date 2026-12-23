@@ -5,6 +5,7 @@ export interface Host {
   KeyFile:string; KeyId?:string; JumpHost:string; AutoReconnect:boolean;
   HasStoredPassword?:boolean;
   SshKeepAliveSeconds:number;
+  RequireHybridKex?:boolean;RequirePqHostKey?:boolean;
   DetectedPlatform?:string;DetectedRole?:string;DetectedVersion?:string;
   DetectedAt?:string;PlatformOverride?:string;
   Serial?:SerialOptions;SerialPort?:string;SerialIdentity?:string;
@@ -41,7 +42,8 @@ export interface RemoteFile {name:string;directory:boolean;size:number;mtime:num
 export interface CommanderLocalListing {folder:string;entries:RemoteFile[]}
 export interface CommanderProgress {sessionId:string;taskId:string;name:string;bytes:number;total:number;percent:number}
 export interface SshEvent {
-  type:'status'|'error'|'data'|'verify'|'platform';
+  type:'status'|'error'|'data'|'verify'|'platform'|'handshake';
+  kex?:string;serverHostKey?:string;jump?:boolean;
   sessionId:string;data?:string;status?:string;message?:string;
   requestId?:string;fingerprint?:string;host?:string;port?:number;
   changed?:boolean;oldFingerprint?:string;
@@ -51,6 +53,7 @@ export interface SshEvent {
 export interface ActivityRecord {id:string;time:string;type:'status'|'error'|'verify';sessionId:string;host:string;status:string;message:string;changed:boolean}
 export interface LocalForwardRule {id:string;sessionId:string;listenPort:number;targetHost:string;targetPort:number}
 export interface Session {
+  kex?:string;serverHostKey?:string;jumpAlgorithms?:string;
   id:string;hostId:string;name:string;protocol:'SSH'|'SFTP'|'TELNET'|'SERIAL';status:string;
   error?:string;retryAttempt?:number;retryMax?:number;retryDelayMs?:number;
   recording?:boolean;

@@ -2,11 +2,12 @@
 const crypto=require('node:crypto');
 const {promisify}=require('node:util');
 const {utils}=require('ssh2');
+const pq=require('./ssh-pq-keys.cjs');
 const {parsePrivateKey}=require('./ssh-auth.cjs');
 const {secureStorageAvailable}=require('./secure-storage.cjs');
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const algorithms=new Set(['ssh-ed25519','ssh-rsa','ecdsa-sha2-nistp256',
+const algorithms=new Set([...pq.names,'ssh-ed25519','ssh-rsa','ecdsa-sha2-nistp256',
   'ecdsa-sha2-nistp384','ecdsa-sha2-nistp521']);
 const generate=promisify(utils.generateKeyPair);
 const fingerprint=key=>'SHA256:'+crypto.createHash('sha256').update(key).digest('base64').replace(/=+$/,'');
@@ -23,7 +24,7 @@ function metadata({Sealed,...row}){
 function privateMaterial(data,passphrase=''){
   if(!validPassphrase(passphrase))throw Error('Invalid SSH key passphrase');
   const parsed=parsePrivateKey(data,passphrase);
-  if(!algorithms.has(parsed.type))throw Error('Choose an Ed25519, RSA or NIST ECDSA private key.');
+  if(!algorithms.has(parsed.type))throw Error('Choose an ML-DSA, Ed25519, RSA or NIST ECDSA private key.');
   let protectedKey=false;
   if(passphrase){
     try{parsePrivateKey(data);}
@@ -58,10 +59,12 @@ function createRecord(storage,data,input){
 async function generateRecord(storage,input){
   requireSecureStorage(storage);
   const sizes={ed25519:0,rsa:3072,ecdsa:256};
-  if(!Object.hasOwn(sizes,input.algorithm))throw Error('Choose a supported SSH key algorithm.');
+  const isPq=pq.names.includes(input.algorithm);
+  if(!isPq&&!Object.hasOwn(sizes,input.algorithm))throw Error('Choose a supported SSH key algorithm.');
   if(!validPassphrase(input.passphrase??''))throw Error('Invalid SSH key passphrase');
-  const key=await generate(input.algorithm,{bits:sizes[input.algorithm],
-    ...(input.passphrase?{passphrase:input.passphrase,cipher:'aes256-ctr',rounds:32}:{})});
+  const options=input.passphrase?{passphrase:input.passphrase,cipher:'aes256-ctr',rounds:32}:{};
+  const key=isPq?pq.generate(input.algorithm,options):
+    await generate(input.algorithm,{bits:sizes[input.algorithm],...options});
   const data=Buffer.from(key.private);
   try{return createRecord(storage,data,input);}
   finally{data.fill(0);}

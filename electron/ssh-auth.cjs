@@ -7,7 +7,7 @@ function loadPrivateKey(filename,passphrase=''){
   const data=readPrivateKey(filename);
   try{
     const key=parsePrivateKey(data,passphrase,true);
-    if(alternateFormat(data)){data.fill(0);return {privateKey:key};}
+    if(alternateFormat(data)||key.type.startsWith('ssh-mldsa')){data.fill(0);return {privateKey:key};}
     return {privateKey:data,passphrase:passphrase||undefined};
   }catch(error){data.fill(0);throw error;}
 }

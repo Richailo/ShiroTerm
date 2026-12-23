@@ -306,6 +306,11 @@ function HostInspector({host,folders,credentials,keys,hosts,onClose,onSaved,onCo
       </Section>}
       <Section title="Advanced" defaultOpen={false}>
         {['SSH','SFTP'].includes(draft.Protocol)&&<>
+        <label className="check-row"><input type="checkbox" checked={!!draft.RequireHybridKex}
+          onChange={e=>set('RequireHybridKex',e.target.checked)}/>Require ML-KEM-768 + X25519</label>
+        <label className="check-row"><input type="checkbox" checked={!!draft.RequirePqHostKey}
+          onChange={e=>set('RequirePqHostKey',e.target.checked)}/>Require an ML-DSA host key</label>
+        <p className="info-note">Post-quantum algorithms are preferred automatically. Required methods must be supported by this host. Configure a gateway separately.</p>
         <Field label="Jump host (SSH gateway)">
           <select value={draft.JumpHost}
             onChange={e=>set('JumpHost',e.target.value)}>
@@ -521,6 +526,8 @@ export default function App(){
     window.shiro.profiles().then(setProfiles).catch(err=>setNotice(String(err))).finally(()=>setBooting(false));
     return window.shiro.onSshEvent(e=>{
       if(e.type==='verify')setVerify(e);
+      if(e.type==='handshake')setSessions(old=>old.map(s=>s.id!==e.sessionId?s:e.jump?
+        {...s,jumpAlgorithms:e.kex+' / '+e.serverHostKey}:{...s,kex:e.kex,serverHostKey:e.serverHostKey}));
       if(e.type==='platform'&&e.hostId&&e.platform){
         setProfiles(old=>({...old,Sessions:old.Sessions.map(h=>h.Id===e.hostId?
           {...h,DetectedPlatform:e.platform,DetectedRole:e.role||'server',
@@ -1044,6 +1051,12 @@ export default function App(){
             {['connected','shell-ready','sftp-ready'].includes(session?.status||'')?
               <Wifi size={15}/>:<CloudOff size={15}/>}
             {session?.name||'Terminal'}
+            {session?.kex&&['connected','shell-ready','sftp-ready'].includes(session.status)&&
+              <span className="protocol-warning" title={'Key exchange: '+session.kex+'\nHost key: '+session.serverHostKey+
+                (session.jumpAlgorithms?'\nGateway: '+session.jumpAlgorithms:'')}>
+                {session.kex.startsWith('mlkem')?'ML-KEM':'Classic KEX'}
+                {session.serverHostKey?.startsWith('ssh-mldsa')?' + ML-DSA':''}
+              </span>}
             {session?.protocol==='TELNET'&&<span className="protocol-warning"
               title="Telnet traffic is not encrypted">Unencrypted</span>}
             <em>

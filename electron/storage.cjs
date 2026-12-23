@@ -59,6 +59,8 @@ function normalizeHost(raw) {
     ...(sshKeys.uuid.test(raw.KeyId||'')?{KeyId:raw.KeyId}:{}),
     JumpHost: text(raw.JumpHost ?? raw.jumpHost ?? '', 253),
     AutoReconnect: !!(raw.AutoReconnect ?? raw.autoReconnect),
+    ...(raw.RequireHybridKex===true?{RequireHybridKex:true}:{}),
+    ...(raw.RequirePqHostKey===true?{RequirePqHostKey:true}:{}),
     DetectedPlatform:text(raw.DetectedPlatform||'',24),
     DetectedRole:text(raw.DetectedRole||'',24),
     DetectedVersion:text(raw.DetectedVersion||'',95),
